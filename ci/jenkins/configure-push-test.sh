@@ -60,12 +60,39 @@ with open(path) as f:
     d = json.load(f)
 c = d["spec"]["template"]["spec"]["containers"][0]
 env_from = c.setdefault("envFrom", [])
+env_from[:] = [e for e in env_from if ((e.get("secretRef") or {}).get("name")) != "goim-push"]
 names = {((e.get("secretRef") or {}).get("name")) for e in env_from}
 changed = False
-for name in ("goim-apps", "goim-push"):
+for name in ("goim-apps",):
     if name not in names:
         env_from.append({"secretRef": {"name": name, "optional": True}})
         changed = True
+env = c.setdefault("env", [])
+by_name = {e.get("name"): e for e in env if isinstance(e, dict) and e.get("name")}
+def ensure(name, value=None, secret_key=None):
+    global changed
+    want = {"name": name}
+    if secret_key is None:
+        want["value"] = value
+    else:
+        want["valueFrom"] = {"secretKeyRef": {"name": "goim-push", "key": secret_key, "optional": True}}
+    if by_name.get(name) != want:
+        by_name[name] = want
+        changed = True
+ensure("GOIM_FCM_CREDENTIALS_FILE", "/etc/im-push/GOIM_FCM_CREDENTIALS")
+ensure("GOIM_APNS_P12_FILE", "/etc/im-push/GOIM_APNS_P12")
+ensure("GOIM_APNS_P12_PASSWORD", secret_key="GOIM_APNS_P12_PASSWORD")
+others = [e for e in env if not (isinstance(e, dict) and e.get("name") in by_name)]
+c["env"] = others + [by_name[k] for k in sorted(by_name)]
+vols = d["spec"]["template"]["spec"].setdefault("volumes", [])
+if not any(v.get("name") == "push-secret" for v in vols):
+    vols.append({"name": "push-secret", "secret": {"secretName": "goim-push", "optional": True}})
+    changed = True
+mounts = c.setdefault("volumeMounts", [])
+want_mount = {"name": "push-secret", "mountPath": "/etc/im-push", "readOnly": True}
+if not any(m.get("name") == "push-secret" for m in mounts):
+    mounts.append(want_mount)
+    changed = True
 with open(path, "w") as f:
     json.dump(d, f)
 print("envFrom_changed=", changed)

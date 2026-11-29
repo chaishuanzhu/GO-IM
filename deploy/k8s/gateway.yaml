@@ -53,13 +53,16 @@ spec:
         - name: gateway
           image: 870027381/go-im-gateway
           # 接入方密钥（GOIM_APP_<APP_ID>_SECRET / _WEBHOOK_SECRET）；没有接入方时不需要创建这个 Secret
-          # 推送密钥（GOIM_FCM_CREDENTIALS / GOIM_APNS_P12 / GOIM_APNS_P12_PASSWORD）；没有推送时可不创建 goim-push
           envFrom:
             - secretRef: { name: goim-apps, optional: true }
-            - secretRef: { name: goim-push, optional: true }
           env:
             - { name: CONFIG_PATH, value: /etc/im/config.json }
             - { name: TZ, value: Asia/Shanghai }
+            - { name: GOIM_FCM_CREDENTIALS_FILE, value: /etc/im-push/GOIM_FCM_CREDENTIALS }
+            - { name: GOIM_APNS_P12_FILE, value: /etc/im-push/GOIM_APNS_P12 }
+            - name: GOIM_APNS_P12_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: goim-push, key: GOIM_APNS_P12_PASSWORD, optional: true }
             - name: GOIM_MAIL_PASSWORD
               valueFrom:
                 secretKeyRef: { name: goim-infra, key: MAIL_PASSWORD, optional: true }
@@ -91,7 +94,14 @@ spec:
             - name: config
               mountPath: /etc/im
               readOnly: true
+            - name: push-secret
+              mountPath: /etc/im-push
+              readOnly: true
       volumes:
         - name: config
           secret:
             secretName: goim-config
+        - name: push-secret
+          secret:
+            secretName: goim-push
+            optional: true
