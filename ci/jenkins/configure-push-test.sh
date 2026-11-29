@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# 在 go-im-test 写入推送配置与密钥（于 Jenkins node('docker') + k8s-deployer-kubeconfig 下运行）。
+# 环境变量：
+#   GOIM_APNS_P8          APNs .p8 全文（可选）
+#   GOIM_FCM_CREDENTIALS  Firebase 服务账号 JSON 全文（可选）
+#   APNS_KEY_ID / APNS_TEAM_ID / APNS_TOPIC / APNS_PRODUCTION（可选，有默认）
+set -euo pipefail
+NS="${K8S_NS:-go-im-test}"
+k() { kubectl -n "$NS" "$@"; }
+
+export APNS_KEY_ID="${APNS_KEY_ID:-M45V7M6USL}"
+export APNS_TEAM_ID="${APNS_TEAM_ID:-8PHCHYD8X3}"
+export APNS_TOPIC="${APNS_TOPIC:-com.goim.kmp}"
+export APNS_PRODUCTION="${APNS_PRODUCTION:-false}"
+
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+
+if [[ -n "${GOIM_APNS_P8:-}" || -n "${GOIM_FCM_CREDENTIALS:-}" ]]; then
+  args=(create secret generic goim-push)
+  [[ -n "${GOIM_APNS_P8:-}" ]] && printf '%s' "$GOIM_APNS_P8" >"$tmpdir/apns.p8" && args+=(--from-file=GOIM_APNS_P8="$tmpdir/apns.p8")
+  [[ -n "${GOIM_FCM_CREDENTIALS:-}" ]] && printf '%s' "$GOIM_FCM_CREDENTIALS" >"$tmpdir/fcm.json" && args+=(--from-file=GOIM_FCM_CREDENTIALS="$tmpdir/fcm.json")
+  args+=(--dry-run=client -o yaml)
+  "${args[@]}" | k apply -f -
+  echo "goim-push secret applied"
+else
+  echo "WARN: no GOIM_APNS_P8 / GOIM_FCM_CREDENTIALS; skip goim-push secret"
+fi
+
+k get secret goim-config -o jsonpath='{.data.config\.json}' | base64 -d >"$tmpdir/config.json"
+python3 - "$tmpdir/config.json" <<'PY'
+import json, os, sys
+path = sys.argv[1]
+with open(path) as f:
+    cfg = json.load(f)
+gw = cfg.setdefault("gateway", {})
+push = gw.setdefault("push", {})
+push["enabled"] = True
+push["include_body"] = False
+push["debounce_sec"] = int(os.environ.get("PUSH_DEBOUNCE_SEC", "30"))
+push["rate_per_min"] = int(os.environ.get("PUSH_RATE_PER_MIN", "60"))
+push["fcm_project_id"] = os.environ.get("FCM_PROJECT_ID", push.get("fcm_project_id") or "")
+push["apns_key_id"] = os.environ["APNS_KEY_ID"]
+push["apns_team_id"] = os.environ["APNS_TEAM_ID"]
+push["apns_topic"] = os.environ["APNS_TOPIC"]
+push["apns_production"] = os.environ.get("APNS_PRODUCTION", "false").lower() in ("1", "true", "yes")
+with open(path, "w") as f:
+    json.dump(cfg, f, indent=4, ensure_ascii=False)
+    f.write("\n")
+print("push.enabled=", push["enabled"], "apns_topic=", push["apns_topic"], "key_id=", push["apns_key_id"])
+PY
+
+k create secret generic goim-config --from-file=config.json="$tmpdir/config.json" --dry-run=client -o yaml | k apply -f -
+echo "goim-config updated"
+
+k get deploy gateway -o json >"$tmpdir/gw.json"
+python3 - "$tmpdir/gw.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path) as f:
+    d = json.load(f)
+c = d["spec"]["template"]["spec"]["containers"][0]
+env_from = c.setdefault("envFrom", [])
+names = {((e.get("secretRef") or {}).get("name")) for e in env_from}
+changed = False
+for name in ("goim-apps", "goim-push"):
+    if name not in names:
+        env_from.append({"secretRef": {"name": name, "optional": True}})
+        changed = True
+with open(path, "w") as f:
+    json.dump(d, f)
+print("envFrom_changed=", changed)
+PY
+k apply -f "$tmpdir/gw.json"
+
+k rollout restart deployment/gateway
+k rollout status deployment/gateway --timeout=5m
+echo "--- push-related logs ---"
+k logs deploy/gateway --tail=80 | grep -E '\[push\]|\[main\] push' || echo "(no push log lines yet)"
+echo "configure-push-test done"
