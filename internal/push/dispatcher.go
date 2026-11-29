@@ -67,10 +67,11 @@ func (d *Dispatcher) handle(ctx context.Context, qe queuedEvent) {
 	n := Notification{
 		Title: e.Title,
 		Body:  e.Preview,
+		// FCM data 禁止保留键 from / message_type / google.* / gcm.*。
 		Data: map[string]string{
 			"conversation_id": e.Conv,
 			"msg_id":          strconv.FormatInt(e.MsgID, 10),
-			"from":            e.From,
+			"from_uid":        e.From,
 			"chat_type":       strconv.FormatInt(int64(e.ChatType), 10),
 		},
 	}

@@ -262,7 +262,7 @@ fun HostImTab(client: GoImClient) {
 ### 客户端（Core 边界）
 
 - Core 只提供 **[PushBridge](../kmp/sdk/core/src/commonMain/kotlin/com/goim/sdk/core/PushBridge.kt)** 接口与 `GoImUserApi.registerPushToken` / `deletePushToken`；**不含** FCM/APNs 厂商 SDK。
-- 自有 App：`PushCoordinator` + Android `FcmPushBridge` / iOS `ApnsPushBridge`；通知 data 含 `conversation_id`、`msg_id`，冷启动进对应会话。
+- 自有 App：`PushCoordinator` + Android `FcmPushBridge` / iOS `ApnsPushBridge`；通知 data 含 `conversation_id`、`msg_id`、`from_uid`、`chat_type`（勿用 `from`，FCM 保留键），冷启动进对应会话。
 - Android 需 `google-services.json`；iOS 在拿到 APNs device token 后调用 `ApnsPushBridge.updateToken(hex)`。
 
 ---

@@ -99,12 +99,14 @@ func (f fakeOnline) Online(_ context.Context, uids []string) map[string]bool {
 type recordingSender struct {
 	mu   sync.Mutex
 	sent []string
+	last Notification
 }
 
 func (r *recordingSender) Provider() string { return ProviderFCM }
-func (r *recordingSender) Send(_ context.Context, token string, _ Notification) SendResult {
+func (r *recordingSender) Send(_ context.Context, token string, n Notification) SendResult {
 	r.mu.Lock()
 	r.sent = append(r.sent, token)
+	r.last = n
 	r.mu.Unlock()
 	return SendResult{}
 }
@@ -169,7 +171,7 @@ func TestDispatcherSendsAndDropsBadToken(t *testing.T) {
 			ProviderFCM: multiSender{good: good, bad: badDrop},
 		},
 	}
-	_ = q.Add(ctx, Event{UID: "u", Conv: "peer", Title: "t", Preview: "p", MsgID: 1})
+	_ = q.Add(ctx, Event{UID: "u", Conv: "peer", Title: "t", Preview: "p", MsgID: 1, From: "alice", ChatType: 1})
 	dctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.Start(dctx)
@@ -179,8 +181,16 @@ func TestDispatcherSendsAndDropsBadToken(t *testing.T) {
 		if len(list) == 1 && list[0].Token == "good" {
 			good.mu.Lock()
 			n := len(good.sent)
+			data := good.last.Data
 			good.mu.Unlock()
 			if n >= 1 {
+				// FCM 保留键 from 会导致 400 INVALID_ARGUMENT。
+				if _, ok := data["from"]; ok {
+					t.Fatalf("data must not use reserved key from: %+v", data)
+				}
+				if data["from_uid"] != "alice" || data["conversation_id"] != "peer" {
+					t.Fatalf("data: %+v", data)
+				}
 				return
 			}
 		}
