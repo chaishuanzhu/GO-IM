@@ -251,12 +251,13 @@ class GoImUserApi(
     /** [uids] 中当前在线（任一网关有连接）的用户，最多 500 个。 */
     /** 注册本机 FCM / APNs 推送令牌（需网关 `push.enabled`）。 */
     suspend fun registerPushToken(deviceId: String, provider: String, platform: String, pushToken: String) {
+        // 表单里 JWT 已占用 token，推送令牌必须用 push_token，否则会把 JWT 存成 FCM token。
         post(
             "device/push-token",
             "device_id" to deviceId,
             "provider" to provider,
             "platform" to platform,
-            "token" to pushToken,
+            "push_token" to pushToken,
         )
     }
 

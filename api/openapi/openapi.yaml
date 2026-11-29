@@ -367,27 +367,29 @@ paths:
       description: |
         自有客户端上报 FCM / APNs token。需 `gateway.push.enabled=true`。
         `device_id` 应与 WebSocket/TCP 建连时一致。
+        表单字段用 `push_token`（JWT 认证字段也叫 `token`，勿混用）；JSON 可写 `push_token` 或兼容字段 `token`。
       requestBody:
         required: true
         content:
           application/x-www-form-urlencoded:
             schema:
               type: object
-              required: [device_id, provider, token]
+              required: [device_id, provider, push_token]
               properties:
                 device_id: { type: string, maxLength: 64 }
                 provider: { type: string, enum: [fcm, apns] }
                 platform: { type: string, enum: [ios, android, ipados] }
-                token: { type: string }
+                push_token: { type: string, description: 设备推送令牌（勿用 token，会与 JWT 冲突） }
           application/json:
             schema:
               type: object
-              required: [device_id, provider, token]
+              required: [device_id, provider]
               properties:
                 device_id: { type: string }
                 provider: { type: string, enum: [fcm, apns] }
                 platform: { type: string, enum: [ios, android, ipados] }
-                token: { type: string }
+                push_token: { type: string }
+                token: { type: string, description: 兼容旧 JSON；优先 push_token }
       responses:
         "200":
           description: 已保存
