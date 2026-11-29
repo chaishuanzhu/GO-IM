@@ -28,7 +28,7 @@ func TestHandlePushTokenCRUD(t *testing.T) {
 	jwtTok := jwtToken(t, mgr, "alice", "alice")
 	q := url.Values{"uid": {"alice"}, "token": {jwtTok}}
 
-	body := `{"device_id":"phone1","provider":"fcm","platform":"android","token":"fcm-device-tok"}`
+	body := `{"device_id":"phone1","provider":"fcm","platform":"android","push_token":"fcm-device-tok"}`
 	req := httptest.NewRequest(http.MethodPost, "/device/push-token?"+q.Encode(), strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -94,28 +94,7 @@ func TestHandlePushTokenFormPushTokenNotJWT(t *testing.T) {
 		t.Fatalf("stored wrong token (JWT clash?): %+v", list)
 	}
 
-	// 旧客户端：JWT 与 FCM 都叫 token（JWT 在前）——取最后一个。
-	legacy := url.Values{
-		"uid":       {"bob"},
-		"token":     {jwtToken(t, mgr, "bob", "bob")},
-		"device_id": {"phone2"},
-		"provider":  {"fcm"},
-		"platform":  {"android"},
-	}
-	legacy.Add("token", "legacy-fcm-tok")
-	req = httptest.NewRequest(http.MethodPost, "/device/push-token", strings.NewReader(legacy.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rec = httptest.NewRecorder()
-	srv.HandlePushToken(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("legacy dual token: %d %s", rec.Code, rec.Body.String())
-	}
-	list, _ = store.List(context.Background(), "bob")
-	if len(list) != 1 || list[0].Token != "legacy-fcm-tok" {
-		t.Fatalf("legacy dual token store: %+v", list)
-	}
-
-	// 仅 JWT、无 push_token → 400（避免再把 JWT 存成 FCM）。
+	// 仅 JWT、无 push_token → 400。
 	onlyJWT := url.Values{
 		"uid":       {"alice"},
 		"token":     {jwtTok},

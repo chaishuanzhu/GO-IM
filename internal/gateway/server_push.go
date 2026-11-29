@@ -39,9 +39,8 @@ type pushTokenBody struct {
 	DeviceID string `json:"device_id"`
 	Provider string `json:"provider"`
 	Platform string `json:"platform"`
-	// PushToken 是设备推送令牌。表单里 JWT 也叫 token，必须用 push_token 区分。
+	// PushToken 是设备推送令牌；HTTP 接口统一使用 push_token。
 	PushToken string `json:"push_token"`
-	Token     string `json:"token"` // JSON 兼容旧字段；表单勿用（会撞上 JWT）
 }
 
 func (s *Server) readPushTokenBody(r *http.Request) pushTokenBody {
@@ -50,7 +49,6 @@ func (s *Server) readPushTokenBody(r *http.Request) pushTokenBody {
 		var b pushTokenBody
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		_ = json.Unmarshal(raw, &b)
-		b.Token = firstNonEmpty(b.PushToken, b.Token)
 		return b
 	}
 	_ = r.ParseForm()
@@ -58,29 +56,16 @@ func (s *Server) readPushTokenBody(r *http.Request) pushTokenBody {
 		DeviceID: firstNonEmpty(r.FormValue("device_id"), r.URL.Query().Get("device_id")),
 		Provider: firstNonEmpty(r.FormValue("provider"), r.URL.Query().Get("provider")),
 		Platform: firstNonEmpty(r.FormValue("platform"), r.URL.Query().Get("platform")),
-		Token:    formDevicePushToken(r),
+		PushToken: firstNonEmpty(r.FormValue("push_token"), r.URL.Query().Get("push_token")),
 	}
-}
-
-// formDevicePushToken 读设备推送令牌。
-// 优先 push_token；旧客户端把 JWT 与 FCM 都叫 token（JWT 在前），取最后一个 token。
-func formDevicePushToken(r *http.Request) string {
-	if v := firstNonEmpty(r.FormValue("push_token"), r.URL.Query().Get("push_token")); v != "" {
-		return v
-	}
-	vals := r.PostForm["token"]
-	if len(vals) >= 2 {
-		return strings.TrimSpace(vals[len(vals)-1])
-	}
-	return ""
 }
 
 func (s *Server) registerPushToken(w http.ResponseWriter, r *http.Request, uid string) {
 	body := s.readPushTokenBody(r)
 	deviceID := push.SanitizeDeviceID(body.DeviceID)
-	token := strings.TrimSpace(body.Token)
+	token := strings.TrimSpace(body.PushToken)
 	if deviceID == "" || token == "" {
-		http.Error(w, "device_id and token required", http.StatusBadRequest)
+		http.Error(w, "device_id and push_token required", http.StatusBadRequest)
 		return
 	}
 	prov, plat, ok := push.NormalizeProvider(body.Provider, body.Platform)
