@@ -17,11 +17,10 @@ tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 
 if [[ -n "${GOIM_APNS_P8:-}" || -n "${GOIM_FCM_CREDENTIALS:-}" ]]; then
-  args=(create secret generic goim-push)
+  args=()
   [[ -n "${GOIM_APNS_P8:-}" ]] && printf '%s' "$GOIM_APNS_P8" >"$tmpdir/apns.p8" && args+=(--from-file=GOIM_APNS_P8="$tmpdir/apns.p8")
   [[ -n "${GOIM_FCM_CREDENTIALS:-}" ]] && printf '%s' "$GOIM_FCM_CREDENTIALS" >"$tmpdir/fcm.json" && args+=(--from-file=GOIM_FCM_CREDENTIALS="$tmpdir/fcm.json")
-  args+=(--dry-run=client -o yaml)
-  "${args[@]}" | k apply -f -
+  k create secret generic goim-push "${args[@]}" --dry-run=client -o yaml | k apply -f -
   echo "goim-push secret applied"
 else
   echo "WARN: no GOIM_APNS_P8 / GOIM_FCM_CREDENTIALS; skip goim-push secret"
