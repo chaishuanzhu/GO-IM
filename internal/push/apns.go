@@ -3,8 +3,7 @@ package push
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/x509"
+	"crypto/tls"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -12,70 +11,70 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/pkcs12"
 )
 
-// APNsConfig Apple Push Notification service (token auth)。
+// APNsConfig Apple Push Notification service（证书模式）。
 type APNsConfig struct {
-	KeyID      string
-	TeamID     string
-	Topic      string // bundle id
-	P8         []byte // .p8 PEM
-	Production bool
+	Topic       string // bundle id
+	P12         []byte // .p12 / .pfx
+	P12Password string
+	Production  bool
 }
 
 // APNsSender HTTP/2 APNs。
 type APNsSender struct {
 	cfg    APNsConfig
-	key    *ecdsa.PrivateKey
 	client *http.Client
-
-	mu    sync.Mutex
-	token string
-	exp   time.Time
 }
 
 // NewAPNsSender 创建；缺凭证返回 error。
 func NewAPNsSender(cfg APNsConfig) (*APNsSender, error) {
-	if cfg.KeyID == "" || cfg.TeamID == "" || cfg.Topic == "" || len(cfg.P8) == 0 {
+	if cfg.Topic == "" || len(cfg.P12) == 0 {
 		return nil, fmt.Errorf("apns: incomplete config")
 	}
-	block, _ := pem.Decode(cfg.P8)
-	if block == nil {
-		// 有的 p8 文件没有 PEM headers
-		raw := cfg.P8
-		if !bytes.Contains(raw, []byte("BEGIN")) {
-			raw = []byte("-----BEGIN PRIVATE KEY-----\n" + string(bytes.TrimSpace(cfg.P8)) + "\n-----END PRIVATE KEY-----")
-		}
-		block, _ = pem.Decode(raw)
-	}
-	if block == nil {
-		return nil, fmt.Errorf("apns: invalid p8")
-	}
-	keyAny, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	blocks, err := pkcs12.ToPEM(cfg.P12, cfg.P12Password)
 	if err != nil {
-		return nil, fmt.Errorf("apns parse key: %w", err)
+		return nil, fmt.Errorf("apns parse p12: %w", err)
 	}
-	key, ok := keyAny.(*ecdsa.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf("apns: not ecdsa key")
+	var certPEM, keyPEM bytes.Buffer
+	for _, block := range blocks {
+		if strings.Contains(block.Type, "PRIVATE KEY") {
+			_ = pem.Encode(&keyPEM, block)
+			continue
+		}
+		if block.Type == "CERTIFICATE" {
+			_ = pem.Encode(&certPEM, block)
+		}
+	}
+	if certPEM.Len() == 0 || keyPEM.Len() == 0 {
+		return nil, fmt.Errorf("apns: p12 missing cert or key")
+	}
+	cert, err := tls.X509KeyPair(certPEM.Bytes(), keyPEM.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("apns load keypair: %w", err)
+	}
+	tr := &http.Transport{
+		ForceAttemptHTTP2: true,
+		TLSClientConfig: &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			Certificates: []tls.Certificate{cert},
+		},
 	}
 	return &APNsSender{
 		cfg:    cfg,
-		key:    key,
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: &http.Client{Timeout: 10 * time.Second, Transport: tr},
 	}, nil
 }
 
-// LoadAPNsKey 从 GOIM_APNS_P8 或 GOIM_APNS_P8_FILE 读取。
-func LoadAPNsKey() []byte {
-	if v := strings.TrimSpace(os.Getenv("GOIM_APNS_P8")); v != "" {
+// LoadAPNsCertificate 从 GOIM_APNS_P12 或 GOIM_APNS_P12_FILE 读取。
+func LoadAPNsCertificate() []byte {
+	if v := strings.TrimSpace(os.Getenv("GOIM_APNS_P12")); v != "" {
 		return []byte(v)
 	}
-	if path := strings.TrimSpace(os.Getenv("GOIM_APNS_P8_FILE")); path != "" {
+	if path := strings.TrimSpace(os.Getenv("GOIM_APNS_P12_FILE")); path != "" {
 		b, err := os.ReadFile(path)
 		if err == nil {
 			return b
@@ -84,29 +83,13 @@ func LoadAPNsKey() []byte {
 	return nil
 }
 
+// LoadAPNsCertificatePassword 从 GOIM_APNS_P12_PASSWORD 读取。
+func LoadAPNsCertificatePassword() string {
+	return strings.TrimSpace(os.Getenv("GOIM_APNS_P12_PASSWORD"))
+}
+
 // Provider 实现 Sender。
 func (s *APNsSender) Provider() string { return ProviderAPNs }
-
-func (s *APNsSender) bearer() (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.token != "" && time.Now().Before(s.exp.Add(-30*time.Second)) {
-		return s.token, nil
-	}
-	now := time.Now()
-	tok := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{
-		"iss": s.cfg.TeamID,
-		"iat": now.Unix(),
-	})
-	tok.Header["kid"] = s.cfg.KeyID
-	signed, err := tok.SignedString(s.key)
-	if err != nil {
-		return "", err
-	}
-	s.token = signed
-	s.exp = now.Add(50 * time.Minute)
-	return s.token, nil
-}
 
 func (s *APNsSender) host() string {
 	if s.cfg.Production {
@@ -117,10 +100,6 @@ func (s *APNsSender) host() string {
 
 // Send 实现 Sender。
 func (s *APNsSender) Send(ctx context.Context, deviceToken string, n Notification) SendResult {
-	bearer, err := s.bearer()
-	if err != nil {
-		return SendResult{Err: err}
-	}
 	payload := map[string]any{
 		"aps": map[string]any{
 			"alert": map[string]string{
@@ -139,7 +118,6 @@ func (s *APNsSender) Send(ctx context.Context, deviceToken string, n Notificatio
 	if err != nil {
 		return SendResult{Err: err}
 	}
-	req.Header.Set("authorization", "bearer "+bearer)
 	req.Header.Set("apns-topic", s.cfg.Topic)
 	req.Header.Set("apns-push-type", "alert")
 	req.Header.Set("apns-priority", "10")

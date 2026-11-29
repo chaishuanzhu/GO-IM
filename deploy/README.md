@@ -128,7 +128,7 @@ kubectl -n go-im get pods -w
 | go-im-oss | Ingress | `oss.example.com` → rustfs，文件直传入口（见下文「文件直传」） |
 | goim-config | Secret（由 `config.json` 生成） | 挂载到 gateway、logic 的 `/etc/im/config.json` |
 | goim-infra | Secret | MySQL、RustFS 的账号密码，SMTP 密码 `MAIL_PASSWORD` |
-| goim-push | Secret（可选） | 离线推送：`GOIM_FCM_CREDENTIALS`（Firebase 服务账号 JSON 文本）、`GOIM_APNS_P8`（APNs `.p8` 文本）；gateway `envFrom` 读取。`gateway.push` 见 `config.json` |
+| goim-push | Secret（可选） | 离线推送：`GOIM_FCM_CREDENTIALS`（Firebase 服务账号 JSON 文本）、`GOIM_APNS_P12`（APNs `.p12/.pfx` 文本/二进制）和 `GOIM_APNS_P12_PASSWORD`；gateway `envFrom` 读取。`gateway.push` 见 `config.json` |
 
 常用操作：
 

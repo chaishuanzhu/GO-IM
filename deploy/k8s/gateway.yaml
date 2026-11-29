@@ -53,7 +53,7 @@ spec:
         - name: gateway
           image: 870027381/go-im-gateway
           # 接入方密钥（GOIM_APP_<APP_ID>_SECRET / _WEBHOOK_SECRET）；没有接入方时不需要创建这个 Secret
-          # 推送密钥（GOIM_FCM_CREDENTIALS / GOIM_APNS_P8）；没有推送时可不创建 goim-push
+          # 推送密钥（GOIM_FCM_CREDENTIALS / GOIM_APNS_P12 / GOIM_APNS_P12_PASSWORD）；没有推送时可不创建 goim-push
           envFrom:
             - secretRef: { name: goim-apps, optional: true }
             - secretRef: { name: goim-push, optional: true }

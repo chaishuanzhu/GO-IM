@@ -257,16 +257,14 @@ type SnowConfig struct {
 	WorkerID int64 `json:"worker_id"`
 }
 
-// PushConfig 离线推送（FCM + APNs）。密钥只走环境变量 GOIM_FCM_CREDENTIALS[_FILE]、GOIM_APNS_P8[_FILE]。
+// PushConfig 离线推送（FCM + APNs）。密钥只走环境变量 GOIM_FCM_CREDENTIALS[_FILE]、GOIM_APNS_P12[_FILE]。
 type PushConfig struct {
-	Enabled        bool   `json:"enabled"`         // 默认 false
-	IncludeBody    bool   `json:"include_body"`    // true = 推送正文带文本摘要；默认 false
-	DebounceSec    int    `json:"debounce_sec"`    // 同会话折叠秒数，默认 30
-	RatePerMin     int    `json:"rate_per_min"`    // 每用户每分钟推送上限，默认 60
-	FCMProjectID   string `json:"fcm_project_id"`  // 可空，从服务账号 JSON 读
-	APNsKeyID      string `json:"apns_key_id"`
-	APNsTeamID     string `json:"apns_team_id"`
-	APNsTopic      string `json:"apns_topic"` // iOS bundle id
+	Enabled        bool   `json:"enabled"`        // 默认 false
+	IncludeBody    bool   `json:"include_body"`   // true = 推送正文带文本摘要；默认 false
+	DebounceSec    int    `json:"debounce_sec"`   // 同会话折叠秒数，默认 30
+	RatePerMin     int    `json:"rate_per_min"`   // 每用户每分钟推送上限，默认 60
+	FCMProjectID   string `json:"fcm_project_id"` // 可空，从服务账号 JSON 读
+	APNsTopic      string `json:"apns_topic"`     // iOS bundle id
 	APNsProduction bool   `json:"apns_production"`
 }
 

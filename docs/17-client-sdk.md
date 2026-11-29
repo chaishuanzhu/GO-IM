@@ -255,7 +255,7 @@ fun HostImTab(client: GoImClient) {
 - 配置 `gateway.push`（默认 `enabled: false`），见 `configs/config.example.json`。
 - 密钥（勿写入 JSON）：
   - `GOIM_FCM_CREDENTIALS` 或 `GOIM_FCM_CREDENTIALS_FILE`：Firebase 服务账号 JSON
-  - `GOIM_APNS_P8` 或 `GOIM_APNS_P8_FILE`：APNs `.p8`；另配 `apns_key_id` / `apns_team_id` / `apns_topic`（bundle id）
+  - `GOIM_APNS_P12` 或 `GOIM_APNS_P12_FILE`：APNs `.p12/.pfx`；`GOIM_APNS_P12_PASSWORD`：证书密码；另配 `apns_topic`（bundle id）
 - HTTP：`POST` / `DELETE` `/device/push-token`（JWT），字段 `device_id`、`provider`（`fcm`|`apns`）、`platform`、`push_token`；JWT 认证字段仍是 `token`
 - 存储：Redis Hash `im:push:token:{uid}`，无 Redis 时 MySQL `user_push_tokens`；队列 Redis Stream `im:push:queue`
 

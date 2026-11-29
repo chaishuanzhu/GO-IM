@@ -96,14 +96,12 @@
         },
 
         "push": {
-            "_comment": "自有客户端离线推送。密钥放 Secret goim-push：GOIM_FCM_CREDENTIALS（或 _FILE）、GOIM_APNS_P8（或 _FILE）。测试环境可开；生产按需。",
+            "_comment": "自有客户端离线推送。密钥放 Secret goim-push：GOIM_FCM_CREDENTIALS（或 _FILE）、GOIM_APNS_P12（或 _FILE）、GOIM_APNS_P12_PASSWORD。测试环境可开；生产按需。",
             "enabled": true,
             "include_body": false,
             "debounce_sec": 30,
             "rate_per_min": 60,
             "fcm_project_id": "",
-            "apns_key_id": "M45V7M6USL",
-            "apns_team_id": "8PHCHYD8X3",
             "apns_topic": "com.goim.kmp",
             "apns_production": false
         },

@@ -477,10 +477,11 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		} else {
 			log.Printf("[main] push: FCM credentials missing (GOIM_FCM_CREDENTIALS / _FILE)")
 		}
-		if key := push.LoadAPNsKey(); len(key) > 0 {
+		if cert := push.LoadAPNsCertificate(); len(cert) > 0 {
 			if s, err := push.NewAPNsSender(push.APNsConfig{
-				KeyID: cfg.Gateway.Push.APNsKeyID, TeamID: cfg.Gateway.Push.APNsTeamID,
-				Topic: cfg.Gateway.Push.APNsTopic, P8: key, Production: cfg.Gateway.Push.APNsProduction,
+				Topic: cfg.Gateway.Push.APNsTopic,
+				P12:   cert, P12Password: push.LoadAPNsCertificatePassword(),
+				Production: cfg.Gateway.Push.APNsProduction,
 			}); err != nil {
 				log.Printf("[main] push: APNs init failed: %v", err)
 			} else {
@@ -488,7 +489,7 @@ func NewApp(cfg *configs.Config) (*App, error) {
 				log.Printf("[main] push: APNs enabled (production=%v)", cfg.Gateway.Push.APNsProduction)
 			}
 		} else {
-			log.Printf("[main] push: APNs key missing (GOIM_APNS_P8 / _FILE)")
+			log.Printf("[main] push: APNs certificate missing (GOIM_APNS_P12 / _FILE)")
 		}
 		debounce := push.NewDebouncer(rdb, cfg.Gateway.Push.DebounceSec)
 		disp := &push.Dispatcher{

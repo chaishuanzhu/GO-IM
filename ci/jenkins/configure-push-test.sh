@@ -1,29 +1,29 @@
 #!/usr/bin/env bash
 # 在 go-im-test 写入推送配置与密钥（于 Jenkins node('docker') + k8s-deployer-kubeconfig 下运行）。
 # 环境变量：
-#   GOIM_APNS_P8          APNs .p8 全文（可选）
+#   GOIM_APNS_P12         APNs .p12/.pfx 全文（可选）
+#   GOIM_APNS_P12_PASSWORD APNs 证书密码（可选）
 #   GOIM_FCM_CREDENTIALS  Firebase 服务账号 JSON 全文（可选）
-#   APNS_KEY_ID / APNS_TEAM_ID / APNS_TOPIC / APNS_PRODUCTION（可选，有默认）
+#   APNS_TOPIC / APNS_PRODUCTION（可选，有默认）
 set -euo pipefail
 NS="${K8S_NS:-go-im-test}"
 k() { kubectl -n "$NS" "$@"; }
 
-export APNS_KEY_ID="${APNS_KEY_ID:-M45V7M6USL}"
-export APNS_TEAM_ID="${APNS_TEAM_ID:-8PHCHYD8X3}"
 export APNS_TOPIC="${APNS_TOPIC:-com.goim.kmp}"
 export APNS_PRODUCTION="${APNS_PRODUCTION:-false}"
 
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 
-if [[ -n "${GOIM_APNS_P8:-}" || -n "${GOIM_FCM_CREDENTIALS:-}" ]]; then
+if [[ -n "${GOIM_APNS_P12:-}" || -n "${GOIM_APNS_P12_PASSWORD:-}" || -n "${GOIM_FCM_CREDENTIALS:-}" ]]; then
   args=()
-  [[ -n "${GOIM_APNS_P8:-}" ]] && printf '%s' "$GOIM_APNS_P8" >"$tmpdir/apns.p8" && args+=(--from-file=GOIM_APNS_P8="$tmpdir/apns.p8")
+  [[ -n "${GOIM_APNS_P12:-}" ]] && printf '%s' "$GOIM_APNS_P12" >"$tmpdir/apns.p12" && args+=(--from-file=GOIM_APNS_P12="$tmpdir/apns.p12")
+  [[ -n "${GOIM_APNS_P12_PASSWORD:-}" ]] && args+=(--from-literal=GOIM_APNS_P12_PASSWORD="$GOIM_APNS_P12_PASSWORD")
   [[ -n "${GOIM_FCM_CREDENTIALS:-}" ]] && printf '%s' "$GOIM_FCM_CREDENTIALS" >"$tmpdir/fcm.json" && args+=(--from-file=GOIM_FCM_CREDENTIALS="$tmpdir/fcm.json")
   k create secret generic goim-push "${args[@]}" --dry-run=client -o yaml | k apply -f -
   echo "goim-push secret applied"
 else
-  echo "WARN: no GOIM_APNS_P8 / GOIM_FCM_CREDENTIALS; skip goim-push secret"
+  echo "WARN: no GOIM_APNS_P12 / GOIM_APNS_P12_PASSWORD / GOIM_FCM_CREDENTIALS; skip goim-push secret"
 fi
 
 k get secret goim-config -o jsonpath='{.data.config\.json}' | base64 -d >"$tmpdir/config.json"
@@ -39,14 +39,14 @@ push["include_body"] = False
 push["debounce_sec"] = int(os.environ.get("PUSH_DEBOUNCE_SEC", "30"))
 push["rate_per_min"] = int(os.environ.get("PUSH_RATE_PER_MIN", "60"))
 push["fcm_project_id"] = os.environ.get("FCM_PROJECT_ID", push.get("fcm_project_id") or "")
-push["apns_key_id"] = os.environ["APNS_KEY_ID"]
-push["apns_team_id"] = os.environ["APNS_TEAM_ID"]
+push.pop("apns_key_id", None)
+push.pop("apns_team_id", None)
 push["apns_topic"] = os.environ["APNS_TOPIC"]
 push["apns_production"] = os.environ.get("APNS_PRODUCTION", "false").lower() in ("1", "true", "yes")
 with open(path, "w") as f:
     json.dump(cfg, f, indent=4, ensure_ascii=False)
     f.write("\n")
-print("push.enabled=", push["enabled"], "apns_topic=", push["apns_topic"], "key_id=", push["apns_key_id"])
+print("push.enabled=", push["enabled"], "apns_topic=", push["apns_topic"], "production=", push["apns_production"])
 PY
 
 k create secret generic goim-config --from-file=config.json="$tmpdir/config.json" --dry-run=client -o yaml | k apply -f -
