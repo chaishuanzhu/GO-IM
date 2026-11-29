@@ -246,11 +246,33 @@ fun HostImTab(client: GoImClient) {
 
 ---
 
-## 8. 常见问题
+## 8. 离线推送（FCM + APNs，仅自有客户端）
+
+用户**所有设备**都不在 IM 长连时，网关在写入离线队列后异步经 **FCM / APNs** 弹系统通知；点开 App 后仍走现有 `CmdOffline` / 历史补齐。在线、聊天室、Signal / Typing **不推**。嵌入式宿主（Paircast）本阶段不做推送。
+
+### 服务端
+
+- 配置 `gateway.push`（默认 `enabled: false`），见 `configs/config.example.json`。
+- 密钥（勿写入 JSON）：
+  - `GOIM_FCM_CREDENTIALS` 或 `GOIM_FCM_CREDENTIALS_FILE`：Firebase 服务账号 JSON
+  - `GOIM_APNS_P8` 或 `GOIM_APNS_P8_FILE`：APNs `.p8`；另配 `apns_key_id` / `apns_team_id` / `apns_topic`（bundle id）
+- HTTP：`POST` / `DELETE` `/device/push-token`（JWT），字段 `device_id`、`provider`（`fcm`|`apns`）、`platform`、`token`
+- 存储：Redis Hash `im:push:token:{uid}`，无 Redis 时 MySQL `user_push_tokens`；队列 Redis Stream `im:push:queue`
+
+### 客户端（Core 边界）
+
+- Core 只提供 **[PushBridge](../kmp/sdk/core/src/commonMain/kotlin/com/goim/sdk/core/PushBridge.kt)** 接口与 `GoImUserApi.registerPushToken` / `deletePushToken`；**不含** FCM/APNs 厂商 SDK。
+- 自有 App：`PushCoordinator` + Android `FcmPushBridge` / iOS `ApnsPushBridge`；通知 data 含 `conversation_id`、`msg_id`，冷启动进对应会话。
+- Android 需 `google-services.json`；iOS 在拿到 APNs device token 后调用 `ApnsPushBridge.updateToken(hex)`。
+
+---
+
+## 9. 常见问题
 
 **Q: 只要消息能力？** 用 Core，不要引 UIKit。  
 **Q: Token 过期？** `sessionEnded` → `closeSession` → 重新 `users/token` → `openSession`。  
 **Q: 本机 publish 401？** Token 缺 `write:packages`，用 Actions 发布或 `gh auth refresh -h github.com -s write:packages`。  
-**Q: 和 Paircast？** 服务端 `pkg/imserver`；客户端 Core 自绘 + `sendSignal` / `signals`（如 `paircast.playback`）。本地联调可用 `includeBuild("../GO-IM/kmp")` 替换 Maven `com.goim:sdk-core`（含 iOS）。  
+**Q: 和 Paircast？** 服务端 `pkg/imserver`；客户端 Core 自绘 + `sendSignal` / `signals`（如 `paircast.playback`）。本地联调可用 `includeBuild("../GO-IM/kmp")` 替换 Maven `com.goim:sdk-core`（含 iOS）。推送由宿主自建，不走 GO-IM 本阶段通道。  
 **Q: Signal？** `session.sendSignal(to, type, dataJson)` / `session.signals`；内容 `{"type","data"}`，无 ACK/离线/未读。`connection.inboundEvents` 可多订阅。  
+**Q: 离线推送？** 见上文 §8；`push.enabled` 默认关；Core 只注册 API，厂商 SDK 在 App。  
 **Q: 旧坐标？** `sdk-lite`→`sdk-core`，`sdk-full`→`sdk-uikit`；import `com.goim.sdk.lite`→`com.goim.sdk.core`，`com.goim.sdk.full`→`com.goim.sdk.uikit`。

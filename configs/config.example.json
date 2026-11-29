@@ -108,7 +108,7 @@
         },
 
 
-        "server_api": {
+            "server_api": {
             "_comment": "接入方业务后端调用的 /server/v1/*(app_id + HMAC 签名)与 webhook,需要 MySQL。apps 为空即不启用。密钥用环境变量 GOIM_APP_<APP_ID>_SECRET / GOIM_APP_<APP_ID>_WEBHOOK_SECRET 提供(APP_ID 大写,非字母数字转 _),不要写进配置文件。见 docs/16-integration-guide.md。",
             "apps": [],
             "_apps_example": [
@@ -121,6 +121,19 @@
                 }
             ],
             "max_token_ttl": "168h"
+        },
+
+        "push": {
+            "_comment": "自有客户端离线推送(FCM+APNs)。默认关闭。密钥: GOIM_FCM_CREDENTIALS 或 GOIM_FCM_CREDENTIALS_FILE(服务账号 JSON); GOIM_APNS_P8 或 GOIM_APNS_P8_FILE(.p8)。见 docs/17-client-sdk.md。",
+            "enabled": false,
+            "include_body": false,
+            "debounce_sec": 30,
+            "rate_per_min": 60,
+            "fcm_project_id": "",
+            "apns_key_id": "",
+            "apns_team_id": "",
+            "apns_topic": "",
+            "apns_production": false
         },
 
         "_tunables_comment": "运行时调优参数 —— 之前为硬编码，现改为可配置。删除后使用默认值。",

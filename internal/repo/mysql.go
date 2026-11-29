@@ -266,7 +266,20 @@ func (s *MySQLStore) migrate() error {
 			PRIMARY KEY (uid, friend_uid)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
 
-	for _, ddl := range []string{userTable, uidSeqTable, msgTable, groupTable, groupMembersTable, unreadTable, friendsTable, friendRequestsTable, friendRemarksTable, filesTable, fileRefsTable, settingsTable} {
+	// FCM / APNs 设备推送令牌（自有客户端离线通知）。
+	pushTokensTable := `
+		CREATE TABLE IF NOT EXISTS user_push_tokens (
+			uid        VARCHAR(64)  NOT NULL,
+			device_id  VARCHAR(64)  NOT NULL,
+			provider   VARCHAR(16)  NOT NULL,
+			platform   VARCHAR(16)  NOT NULL,
+			token      TEXT         NOT NULL,
+			updated_at BIGINT       NOT NULL,
+			PRIMARY KEY (uid, device_id),
+			INDEX idx_push_uid (uid)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
+
+	for _, ddl := range []string{userTable, uidSeqTable, msgTable, groupTable, groupMembersTable, unreadTable, friendsTable, friendRequestsTable, friendRemarksTable, filesTable, fileRefsTable, settingsTable, pushTokensTable} {
 		if _, err := s.db.Exec(ddl); err != nil {
 			return fmt.Errorf("exec ddl: %w", err)
 		}

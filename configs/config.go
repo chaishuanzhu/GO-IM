@@ -76,6 +76,7 @@ type GatewayConfig struct {
 	Grpc          GrpcConfig          `json:"grpc"`           // 网关自身的 gRPC 服务器（用于跨网关，未来扩展）
 	ObjectStorage ObjectStorageConfig `json:"object_storage"` // 用于文件/图片消息的 S3 兼容存储（RustFS）
 	ServerAPI     ServerAPIConfig     `json:"server_api"`     // 接入方后端调用的服务端 API（/server/v1/*）与 webhook
+	Push          PushConfig          `json:"push"`           // 离线消息 FCM / APNs（自有客户端）
 
 	// 运行参数（之前为硬编码常量）。
 	RecallWindowMs        int64    `json:"recall_window_ms"`        // 消息撤回时间窗口（毫秒），默认 120000
@@ -256,6 +257,19 @@ type SnowConfig struct {
 	WorkerID int64 `json:"worker_id"`
 }
 
+// PushConfig 离线推送（FCM + APNs）。密钥只走环境变量 GOIM_FCM_CREDENTIALS[_FILE]、GOIM_APNS_P8[_FILE]。
+type PushConfig struct {
+	Enabled        bool   `json:"enabled"`         // 默认 false
+	IncludeBody    bool   `json:"include_body"`    // true = 推送正文带文本摘要；默认 false
+	DebounceSec    int    `json:"debounce_sec"`    // 同会话折叠秒数，默认 30
+	RatePerMin     int    `json:"rate_per_min"`    // 每用户每分钟推送上限，默认 60
+	FCMProjectID   string `json:"fcm_project_id"`  // 可空，从服务账号 JSON 读
+	APNsKeyID      string `json:"apns_key_id"`
+	APNsTeamID     string `json:"apns_team_id"`
+	APNsTopic      string `json:"apns_topic"` // iOS bundle id
+	APNsProduction bool   `json:"apns_production"`
+}
+
 // Default 返回带有合理默认值的 Config。
 func Default() *Config {
 	return &Config{
@@ -331,6 +345,12 @@ func Default() *Config {
 				PresignUploadTTL:   Duration(15 * time.Minute),
 				PresignDownloadTTL: Duration(time.Hour),
 				LegacyMaxUpload:    10 * 1024 * 1024,
+			},
+			Push: PushConfig{
+				Enabled:     false,
+				IncludeBody: false,
+				DebounceSec: 30,
+				RatePerMin:  60,
 			},
 
 			// 运行参数。

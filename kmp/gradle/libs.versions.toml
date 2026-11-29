@@ -28,6 +28,7 @@ material-icons = "1.7.3"
 filekit = "0.12.0"
 exifinterface = "1.4.1"
 pdfbox = "3.0.5"
+firebase-bom = "33.7.0"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
@@ -69,6 +70,8 @@ koin-android = { module = "io.insert-koin:koin-android", version.ref = "koin" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 okio-fakefilesystem = { module = "com.squareup.okio:okio-fakefilesystem", version.ref = "okio" }
 turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
+firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebase-bom" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version = "24.1.0" }
 
 # build-logic
 android-gradlePlugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }

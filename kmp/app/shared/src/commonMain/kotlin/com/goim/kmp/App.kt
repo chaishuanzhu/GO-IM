@@ -46,12 +46,15 @@ import com.goim.kmp.domain.ServerSettingsRepository
 import com.goim.kmp.model.Appearance
 import com.goim.kmp.navigation.AuthNavHost
 import com.goim.kmp.platform.networkAvailability
+import com.goim.kmp.push.PushCoordinator
+import com.goim.kmp.push.PushDeepLinks
 import com.goim.kmp.repository.SessionEndReason
 import com.goim.kmp.repository.SessionManager
 import com.goim.kmp.repository.SessionState
 import com.goim.kmp.repository.UserSession
 import com.goim.sdk.uikit.GoImSessionNavHost
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.FileSystem
@@ -129,8 +132,26 @@ fun App(titleBarHeight: Dp = 0.dp, titleBar: @Composable () -> Unit = {}) {
                     !restored -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     current is SessionState.LoggedIn -> key(current.session) {
                         ConnectionKeeper(current.session)
+                        val push = koinInject<PushCoordinator>()
+                        LaunchedEffect(Unit) {
+                            PushDeepLinks.lastConversationKey?.let {
+                                push.onNotificationOpen(it)
+                                PushDeepLinks.lastConversationKey = null
+                            }
+                        }
+                        LaunchedEffect(current.session) {
+                            PushDeepLinks.appInForegroundConnected = true
+                            try {
+                                awaitCancellation()
+                            } finally {
+                                PushDeepLinks.appInForegroundConnected = false
+                            }
+                        }
                         CompositionLocalProvider(LocalTitleBarInset provides titleBarInset) {
-                            GoImSessionNavHost(session = current.session)
+                            GoImSessionNavHost(
+                                session = current.session,
+                                pendingConversationKey = push.pendingConversationKey,
+                            )
                         }
                     }
                     else -> AuthNavHost()

@@ -74,6 +74,8 @@ fun GoImSessionNavHost(
     slots: GoImUiSlots = GoImUiSlots(),
     appearance: Appearance? = null,
     onExit: (() -> Unit)? = null,
+    /** 推送冷启动 / 点击：对端 uid 或群 ID。 */
+    pendingConversationKey: kotlinx.coroutines.flow.Flow<String?>? = null,
 ) {
     @Suppress("UNUSED_VARIABLE")
     val unusedExit = onExit
@@ -88,10 +90,10 @@ fun GoImSessionNavHost(
             // 主题由外层宿主控制时跳过二次包裹；此处仅在显式传入 appearance 时套 GoImTheme
             if (appearance != null) {
                 GoImTheme(darkTheme = darkTheme) {
-                    MainNavHost(session)
+                    MainNavHost(session, pendingConversationKey)
                 }
             } else {
-                MainNavHost(session)
+                MainNavHost(session, pendingConversationKey)
             }
         }
     }

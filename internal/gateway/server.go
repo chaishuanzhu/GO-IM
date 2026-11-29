@@ -20,6 +20,7 @@ import (
 	"github.com/im/internal/moderation"
 	"github.com/im/internal/pkg/jwt"
 	"github.com/im/internal/pkg/snowflake"
+	"github.com/im/internal/push"
 	"github.com/im/internal/repo"
 	"github.com/panjf2000/gnet/v2"
 	"golang.org/x/crypto/bcrypt"
@@ -63,6 +64,9 @@ type Server struct {
 
 	// 屏蔽与举报(nil = /user/block*、/user/report、/admin/reports* 返回 503)。
 	moderation *moderation.Service
+
+	// 离线推送 token(nil = /device/push-token 返回 503)。
+	pushTokens push.TokenStore
 
 	// 账号状态缓存与跨网关踢下线(nil = 只踢本节点)。
 	accounts accountCache

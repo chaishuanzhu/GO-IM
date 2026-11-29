@@ -14,6 +14,7 @@ import com.goim.kmp.domain.StickerRepository
 import com.goim.kmp.model.ChatType
 import com.goim.kmp.model.Message
 import com.goim.kmp.model.User
+import com.goim.kmp.network.GoImUserApi
 import com.goim.kmp.repository.UserSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterIsInstance
@@ -66,5 +67,23 @@ class GoImSession internal constructor(
         chatType: ChatType = ChatType.GROUP,
     ) {
         connection.send(OutboundEnvelope.Signal(to = to, type = type, dataJson = dataJson, chatType = chatType))
+    }
+
+    /**
+     * 将 [PushBridge] 当前令牌上报到网关（`POST /device/push-token`）。
+     * 厂商 SDK 由宿主实现 [PushBridge]；Core 不含 FCM/APNs。
+     */
+    suspend fun registerPushToken(bridge: PushBridge, deviceId: String, api: GoImUserApi) {
+        val t = bridge.currentToken() ?: return
+        if (deviceId.isBlank() || t.token.isBlank()) return
+        runCatching {
+            api.registerPushToken(deviceId, t.provider, t.platform, t.token)
+        }
+    }
+
+    /** 登出时删除本机推送令牌。 */
+    suspend fun deletePushToken(deviceId: String, api: GoImUserApi) {
+        if (deviceId.isBlank()) return
+        runCatching { api.deletePushToken(deviceId) }
     }
 }

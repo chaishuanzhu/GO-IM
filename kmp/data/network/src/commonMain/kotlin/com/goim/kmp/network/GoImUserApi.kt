@@ -24,6 +24,7 @@ import com.goim.kmp.model.UserProfile
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.delete
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
@@ -248,6 +249,29 @@ class GoImUserApi(
         get("user/profiles", "uids" to uids.joinToString(",")).decode<ProfileListDto>().users.orEmpty().map { it.toDomain() }
 
     /** [uids] 中当前在线（任一网关有连接）的用户，最多 500 个。 */
+    /** 注册本机 FCM / APNs 推送令牌（需网关 `push.enabled`）。 */
+    suspend fun registerPushToken(deviceId: String, provider: String, platform: String, pushToken: String) {
+        post(
+            "device/push-token",
+            "device_id" to deviceId,
+            "provider" to provider,
+            "platform" to platform,
+            "token" to pushToken,
+        )
+    }
+
+    /** 注销本机推送令牌（登出）。 */
+    suspend fun deletePushToken(deviceId: String) {
+        request {
+            client.delete(url("device/push-token")) {
+                parameter("uid", user.uid)
+                parameter("token", user.token)
+                parameter("device_id", deviceId)
+                timeout { requestTimeoutMillis = REQUEST_TIMEOUT_MS }
+            }
+        }
+    }
+
     suspend fun presence(uids: Collection<String>): Set<String> =
         get("presence", "uids" to uids.joinToString(",")).decode<PresenceDto>().online.orEmpty().toSet()
 

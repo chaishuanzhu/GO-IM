@@ -185,7 +185,11 @@ private val ContactDetailSaver = Saver<ContactDetail?, String>(
  * 添加好友、创建 / 加入群聊是弹窗；窄屏时它们都是全屏入栈的二级页。
  */
 @Composable
-fun MainNavHost(session: UserSession) {
+fun MainNavHost(
+    session: UserSession,
+    /** 推送点击等：会话键为对端 uid 或群 ID（`g_…`），消费后由调用方清空。 */
+    pendingConversationKey: kotlinx.coroutines.flow.Flow<String?>? = null,
+) {
     val lookup = remember(session) { ProfileLookup(session.profiles::observe) }
     val presence = remember(session) { PresenceLookup(session.presence::observe) }
     val remarkScope = rememberCoroutineScope()
@@ -201,12 +205,15 @@ fun MainNavHost(session: UserSession) {
         LocalPresenceLookup provides presence,
         LocalRemarkLookup provides remarks,
     ) {
-        MainNavContent(session)
+        MainNavContent(session, pendingConversationKey)
     }
 }
 
 @Composable
-private fun MainNavContent(session: UserSession) {
+private fun MainNavContent(
+    session: UserSession,
+    pendingConversationKey: kotlinx.coroutines.flow.Flow<String?>? = null,
+) {
     val nav = rememberNavController()
     val selfUid = session.user.uid
 
@@ -239,6 +246,24 @@ private fun MainNavContent(session: UserSession) {
 
         fun openDirectChat(uid: String, name: String) =
             openChat(ChatRoute.of(Conversation(ConversationId.dm(selfUid, uid), ChatType.SINGLE, name, uid)))
+
+        if (pendingConversationKey != null) {
+            LaunchedEffect(session, pendingConversationKey) {
+                pendingConversationKey.collect { key ->
+                    val peer = key?.trim().orEmpty()
+                    if (peer.isEmpty()) return@collect
+                    if (peer.startsWith("g_")) {
+                        openChat(
+                            ChatRoute.of(
+                                Conversation(ConversationId.group(peer), ChatType.GROUP, peer, peer),
+                            ),
+                        )
+                    } else {
+                        openDirectChat(peer, peer)
+                    }
+                }
+            }
+        }
 
         fun navigateInfo(route: ChatRoute) = if (route.chatType == ChatType.GROUP.value) {
             nav.navigate(GroupInfoRoute(route.peer, route.title))

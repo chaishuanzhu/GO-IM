@@ -19,6 +19,8 @@ tags:
     description: 登录、注册、验证码、密码
   - name: 用户
     description: 资料、头像、用户搜索、在线状态
+  - name: 设备
+    description: 推送令牌注册（自有客户端 FCM / APNs）
   - name: 好友
   - name: 群组
   - name: 文件
@@ -357,6 +359,79 @@ paths:
           description: "`too many uids`"
           content: { text/plain: { schema: { type: string } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /device/push-token:
+    post:
+      tags: [设备]
+      summary: 注册推送令牌
+      description: |
+        自有客户端上报 FCM / APNs token。需 `gateway.push.enabled=true`。
+        `device_id` 应与 WebSocket/TCP 建连时一致。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [device_id, provider, token]
+              properties:
+                device_id: { type: string, maxLength: 64 }
+                provider: { type: string, enum: [fcm, apns] }
+                platform: { type: string, enum: [ios, android, ipados] }
+                token: { type: string }
+          application/json:
+            schema:
+              type: object
+              required: [device_id, provider, token]
+              properties:
+                device_id: { type: string }
+                provider: { type: string, enum: [fcm, apns] }
+                platform: { type: string, enum: [ios, android, ipados] }
+                token: { type: string }
+      responses:
+        "200":
+          description: 已保存
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, example: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [设备]
+      summary: 注销推送令牌
+      description: 登出或卸载时删除本机 token；也可在 query 中传 `device_id`。
+      parameters:
+        - name: device_id
+          in: query
+          schema: { type: string }
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                device_id: { type: string }
+          application/json:
+            schema:
+              type: object
+              properties:
+                device_id: { type: string }
+      responses:
+        "200":
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, example: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /user/search:
     get:

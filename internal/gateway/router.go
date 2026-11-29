@@ -245,6 +245,13 @@ func DefaultRouterConfig() RouterConfig {
 }
 
 // NewRouter 创建一个 Router。限流通过 SetRateLimitConfig 单独设置。
+// SetOfflineStore 替换离线存储（例如挂接推送 HookedOffline）。
+func (r *Router) SetOfflineStore(offline OfflineStore) {
+	if offline != nil {
+		r.offline = offline
+	}
+}
+
 func NewRouter(clients ClientRegistry, offline OfflineStore, snow *snowflake.Generator, msgStore repo.MessageStore, cfg RouterConfig) *Router {
 	defaults := DefaultRouterConfig()
 	if cfg.DedupTTL <= 0 {

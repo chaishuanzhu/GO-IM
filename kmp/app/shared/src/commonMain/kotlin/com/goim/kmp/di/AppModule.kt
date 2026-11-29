@@ -7,6 +7,8 @@ import com.goim.kmp.domain.LoginUseCase
 import com.goim.kmp.domain.ServerSettingsRepository
 import com.goim.kmp.network.GoImApi
 import com.goim.kmp.network.createHttpClient
+import com.goim.kmp.push.PushCoordinator
+import com.goim.kmp.push.createPlatformPushBridge
 import com.goim.kmp.repository.AuthRepositoryImpl
 import com.goim.kmp.repository.ServerSettingsRepositoryImpl
 import com.goim.kmp.repository.SessionManager
@@ -15,6 +17,7 @@ import com.goim.kmp.storage.DevicePreferencesStore
 import com.goim.kmp.storage.SessionStore
 import com.goim.kmp.storage.createSecureStore
 import com.goim.kmp.storage.goimRootDirectory
+import com.goim.sdk.core.PushBridge
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
 import org.koin.mp.KoinPlatform
@@ -35,6 +38,16 @@ fun appModule(context: PlatformContext) = module {
     single<AuthRepository> { AuthRepositoryImpl(get(), get()) }
     single { LoginUseCase(get()) }
     single { SessionManager(get(), get(), get(), get(), get(), get()) }
+    single<PushBridge> { createPlatformPushBridge() }
+    single {
+        val settings = get<ServerSettingsRepository>()
+        PushCoordinator(
+            manager = get(),
+            apiBaseUrl = { settings.apiBaseUrl.value },
+            deviceId = { settings.deviceId },
+            bridge = get(),
+        ).also { it.start() }
+    }
 }
 
 fun initKoin(context: PlatformContext) {

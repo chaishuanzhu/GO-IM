@@ -28,6 +28,13 @@ func (s *GrpcGatewayServer) SetOnlineOnly(fn func(context.Context, *proto.Messag
 	s.onlineOnly = fn
 }
 
+// SetOfflineStore 替换离线存储（与 Router 同步挂接推送钩子）。
+func (s *GrpcGatewayServer) SetOfflineStore(offline OfflineStore) {
+	if offline != nil {
+		s.offline = offline
+	}
+}
+
 func (s *GrpcGatewayServer) isOnlineOnly(ctx context.Context, msg *proto.Message) bool {
 	if s.onlineOnly != nil {
 		return s.onlineOnly(ctx, msg)
