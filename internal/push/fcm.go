@@ -155,8 +155,9 @@ func (s *FCMSender) Send(ctx context.Context, deviceToken string, n Notification
 				"body":  n.Body,
 			},
 			"data": n.Data,
+			// FCM HTTP v1 要求 AndroidMessagePriority 枚举为大写 HIGH / NORMAL。
 			"android": map[string]any{
-				"priority": "high",
+				"priority": "HIGH",
 			},
 		},
 	}
@@ -177,9 +178,12 @@ func (s *FCMSender) Send(ctx context.Context, deviceToken string, n Notification
 	if res.StatusCode/100 == 2 {
 		return SendResult{}
 	}
-	unreg := res.StatusCode == 404 || strings.Contains(string(body), "UNREGISTERED") ||
-		strings.Contains(string(body), "NOT_FOUND") || strings.Contains(string(body), "INVALID_ARGUMENT")
-	return SendResult{Unregistered: unreg, Err: fmt.Errorf("fcm %d: %s", res.StatusCode, truncate(body, 200))}
+	// 仅 token 真正失效时删除；INVALID_ARGUMENT 多半是请求体问题，不能误删 token。
+	unreg := res.StatusCode == 404 ||
+		strings.Contains(string(body), "UNREGISTERED") ||
+		strings.Contains(string(body), "\"errorCode\": \"NOT_FOUND\"") ||
+		strings.Contains(string(body), "\"errorCode\":\"NOT_FOUND\"")
+	return SendResult{Unregistered: unreg, Err: fmt.Errorf("fcm %d: %s", res.StatusCode, truncate(body, 300))}
 }
 
 func truncate(b []byte, n int) string {

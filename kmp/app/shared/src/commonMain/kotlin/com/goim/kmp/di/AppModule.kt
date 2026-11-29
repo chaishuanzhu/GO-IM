@@ -1,3 +1,5 @@
+@file:OptIn(com.goim.sdk.core.GoImSdkPreview::class)
+
 package com.goim.kmp.di
 
 import com.goim.kmp.common.LogBuffer

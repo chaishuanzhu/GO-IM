@@ -1,51 +1,30 @@
+@file:OptIn(com.goim.sdk.core.GoImSdkPreview::class)
+
 package com.goim.kmp.push
 
+import com.goim.sdk.core.NoopPushBridge
 import com.goim.sdk.core.PushBridge
 import com.goim.sdk.core.PushDeviceToken
-import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
-
-actual fun createPlatformPushBridge(): PushBridge = FcmPushBridge
+import kotlin.concurrent.Volatile
 
 /**
- * FCM 桥：需配置 `google-services.json`。未初始化 Firebase 时 [currentToken] 返回 null。
- * [GoImFirebaseMessagingService] 刷新 token 时调用 [onNewToken]。
+ * Android 推送桥入口：FCM 实现放在 `app/android`（[AndroidPushBridge.install]），
+ * shared 不依赖 `com.google.firebase`，避免 IDE / 分析 classpath 报 Unresolved reference google。
  */
-object FcmPushBridge : PushBridge {
-    private var cached: PushDeviceToken? = null
-    private val updates = MutableSharedFlow<PushDeviceToken>(extraBufferCapacity = 1)
+object AndroidPushBridge {
+    @Volatile
+    var delegate: PushBridge = NoopPushBridge
+        private set
 
-    fun onNewToken(token: String) {
-        val t = token.trim()
-        if (t.isEmpty()) return
-        val device = PushDeviceToken(token = t, provider = "fcm", platform = "android")
-        cached = device
-        updates.tryEmit(device)
-    }
-
-    override suspend fun currentToken(): PushDeviceToken? {
-        cached?.let { return it }
-        return runCatching {
-            val token = awaitFcmToken() ?: return null
-            PushDeviceToken(token, "fcm", "android").also { cached = it }
-        }.getOrNull()
-    }
-
-    override fun tokenUpdates(): Flow<PushDeviceToken> = updates.asSharedFlow()
-
-    private suspend fun awaitFcmToken(): String? = suspendCancellableCoroutine { cont ->
-        runCatching {
-            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-                if (cont.isActive) {
-                    cont.resume(if (task.isSuccessful) task.result else null)
-                }
-            }
-        }.onFailure {
-            if (cont.isActive) cont.resume(null)
-        }
+    fun install(bridge: PushBridge) {
+        delegate = bridge
     }
 }
+
+private class DelegatingPushBridge : PushBridge {
+    override suspend fun currentToken(): PushDeviceToken? = AndroidPushBridge.delegate.currentToken()
+    override fun tokenUpdates(): Flow<PushDeviceToken> = AndroidPushBridge.delegate.tokenUpdates()
+}
+
+actual fun createPlatformPushBridge(): PushBridge = DelegatingPushBridge()

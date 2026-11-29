@@ -82,12 +82,14 @@ func (d *Dispatcher) handle(ctx context.Context, qe queuedEvent) {
 		res := sender.Send(ctx, t.Token, n)
 		if res.Unregistered {
 			_ = d.Tokens.DeleteToken(ctx, e.UID, t.Token)
-			log.Printf("[push] dropped unregistered token uid=%s device=%s provider=%s", e.UID, t.DeviceID, t.Provider)
+			log.Printf("[push] dropped unregistered token uid=%s device=%s provider=%s err=%v", e.UID, t.DeviceID, t.Provider, res.Err)
 			continue
 		}
 		if res.Err != nil {
 			log.Printf("[push] send uid=%s device=%s provider=%s: %v", e.UID, t.DeviceID, t.Provider, res.Err)
+			continue
 		}
+		log.Printf("[push] sent uid=%s device=%s provider=%s msg=%d", e.UID, t.DeviceID, t.Provider, e.MsgID)
 	}
 }
 

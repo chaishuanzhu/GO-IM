@@ -1,5 +1,8 @@
+@file:OptIn(com.goim.sdk.core.GoImSdkPreview::class)
+
 package com.goim.kmp.push
 
+import co.touchlab.kermit.Logger
 import com.goim.kmp.model.User
 import com.goim.kmp.network.GoImUserApi
 import com.goim.kmp.network.createHttpClient
@@ -27,6 +30,7 @@ class PushCoordinator(
     private val deviceId: () -> String,
     private val bridge: PushBridge = NoopPushBridge,
 ) {
+    private val log = Logger.withTag("Push/Coordinator")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val http = createHttpClient()
     private val _pendingConversation = MutableStateFlow<String?>(null)
@@ -40,8 +44,10 @@ class PushCoordinator(
                     is SessionState.LoggedIn -> {
                         val user = state.session.user
                         lastUser = user
+                        log.i { "Session logged in uid=${user.uid}; starting push registration" }
                         upload(user)
                         bridge.tokenUpdates().collect { tok ->
+                            log.i { "Observed token update provider=${tok.provider} platform=${tok.platform} len=${tok.token.length}" }
                             uploadToken(user, tok)
                         }
                     }
@@ -52,6 +58,8 @@ class PushCoordinator(
                             val id = deviceId()
                             if (id.isNotBlank()) {
                                 runCatching { GoImUserApi(http, apiBaseUrl, u).deletePushToken(id) }
+                                    .onSuccess { log.i { "Deleted push token registration uid=${u.uid} deviceId=$id" } }
+                                    .onFailure { log.e(it) { "Failed deleting push token registration uid=${u.uid} deviceId=$id" } }
                             }
                         }
                     }
@@ -72,19 +80,38 @@ class PushCoordinator(
         val user = (manager.state.value as? SessionState.LoggedIn)?.session?.user ?: return
         runCatching {
             GoImUserApi(http, apiBaseUrl, user).deletePushToken(id)
+        }.onSuccess {
+            log.i { "Unregistered push token uid=${user.uid} deviceId=$id" }
+        }.onFailure {
+            log.e(it) { "Failed unregistering push token uid=${user.uid} deviceId=$id" }
         }
     }
 
     private suspend fun upload(user: User) {
-        val t = bridge.currentToken() ?: return
+        val t = bridge.currentToken()
+        if (t == null) {
+            log.w { "No push token available yet for uid=${user.uid}" }
+            return
+        }
         uploadToken(user, t)
     }
 
     private suspend fun uploadToken(user: User, t: PushDeviceToken) {
         val id = deviceId()
-        if (id.isBlank() || t.token.isBlank()) return
+        if (id.isBlank()) {
+            log.w { "Skip push token upload for uid=${user.uid}: empty deviceId" }
+            return
+        }
+        if (t.token.isBlank()) {
+            log.w { "Skip push token upload for uid=${user.uid}: empty token" }
+            return
+        }
         runCatching {
             GoImUserApi(http, apiBaseUrl, user).registerPushToken(id, t.provider, t.platform, t.token)
+        }.onSuccess {
+            log.i { "Registered push token uid=${user.uid} deviceId=$id provider=${t.provider} platform=${t.platform} len=${t.token.length}" }
+        }.onFailure {
+            log.e(it) { "Failed registering push token uid=${user.uid} deviceId=$id provider=${t.provider}" }
         }
     }
 }

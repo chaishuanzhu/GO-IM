@@ -1,6 +1,5 @@
 package com.goim.kmp.android
 
-import com.goim.kmp.push.FcmPushBridge
 import com.goim.kmp.push.PushDeepLinks
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
