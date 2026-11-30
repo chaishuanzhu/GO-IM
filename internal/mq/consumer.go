@@ -47,6 +47,7 @@ const (
 	defaultBatchSize    = 100
 	defaultFlushTimeout = 1 * time.Second
 	maxBufferSize       = 10000 // 安全上限，防止存储故障时内存无限增长
+	maxFlushBatch       = 500   // 单次刷库条数上限（与 MySQL SaveBatch 分片对齐）
 )
 
 // NewConsumer 创建一个 Kafka 消费者，通过提供的 MessageStore
@@ -184,12 +185,17 @@ func (c *Consumer) flushAll() {
 		c.mu.Unlock()
 		return
 	}
-	batch := c.buffer
-	c.buffer = make([]bufferedMsg, 0, defaultBatchSize)
+	// 只取有界切片刷库，避免失败重试时整缓冲（可达数万）反复拼成超大 INSERT / OOM。
+	n := len(c.buffer)
+	if n > maxFlushBatch {
+		n = maxFlushBatch
+	}
+	batch := append([]bufferedMsg(nil), c.buffer[:n]...)
+	c.buffer = c.buffer[n:]
 	c.mu.Unlock()
 
 	// 使用带超时的 context，避免关闭无限期挂起。
-	writeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	writeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	writeOK := true
@@ -234,4 +240,15 @@ func (c *Consumer) flushAll() {
 		// 重启后消息将被重新投递，INSERT IGNORE 会跳过重复。
 	}
 	log.Printf("[mq] flushed %d messages to store", len(batch))
+
+	// 缓冲里还有积压时继续刷，尽快消化 Kafka 积压。
+	c.mu.Lock()
+	remain := len(c.buffer) > 0
+	c.mu.Unlock()
+	if remain {
+		select {
+		case c.flushCh <- struct{}{}:
+		default:
+		}
+	}
 }

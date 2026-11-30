@@ -266,7 +266,7 @@ func TestMySQLMessageSaveBatchAndIdempotency(t *testing.T) {
 	truncateAll(t, s)
 
 	ctx := context.Background()
-	for batchIndex, size := range []int{1, 100, 200, 500} {
+	for batchIndex, size := range []int{1, 100, 200, 500, 1200} {
 		fromUID := fmt.Sprintf("batch-%d", size)
 		messages := make([]*proto.Message, size)
 		for i := range messages {
