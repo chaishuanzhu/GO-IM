@@ -60,7 +60,7 @@
 | `goim-android-signing` | Username with password | 用户名 = key alias，密码 = keystore / key 密码 |
 | `goim-macos-devid-p12` | Secret file | Developer ID Application 证书 + 私钥（.p12），macOS DMG 签名用（见下文「macOS 签名与公证」） |
 | `goim-macos-devid-password` | Secret text | 上面 .p12 的密码 |
-| `goim-asc-api-key` | Secret file | App Store Connect API Key（.p8），macOS 公证用 |
+| `goim-asc-api-key` | Secret file | App Store Connect API Key（.p8），macOS 公证 / iOS TestFlight 用 |
 | `goim-asc-api-ids` | Username with password | 用户名 = API Key ID，密码 = Issuer ID |
 | `github-token` | Secret text | 创建 / 编辑 GitHub Release |
 | `dockerhub` | Username with password | Docker Hub 用户名 + Read & Write access token |
@@ -77,6 +77,25 @@
 - **公证凭据**：`goim-asc-api-key` + `goim-asc-api-ids`，以 `ASC_*` 环境变量传给 `asc`（`ASC_BYPASS_KEYCHAIN=1`）。Jenkins agent 进程读不到登录钥匙串，不能依赖节点上 `asc auth login` 保存的 Key。
 - **证书**：Developer ID Application 证书只能由团队 Account Holder 在 [Certificates](https://developer.apple.com/account/resources/certificates/add) 创建（API Key 无权创建）。有效期 5 年；更换后重新导出 .p12（证书 + 私钥）更新上面两个凭据。
 - **公证失败**：构建日志会打印 `asc notarization log` 的结果；常见原因是未签名的内嵌二进制或缺少 hardened runtime。
+
+## iOS TestFlight
+
+`go-im` 的 iOS 阶段改走 [kmp/ci/ios-testflight.sh](../../kmp/ci/ios-testflight.sh)：用 node-mac 本机 `iOSDevKeychain` 的 Apple Distribution（也可设 `IOS_DIST_P12`）→ ASC API 下载「GO-IM KMP App Store」描述文件 → `xcodebuild archive` + `exportArchive` → `dist/GO-IM-<VERSION>-ios.ipa`；`PUBLISH=true` 时再 `asc builds upload --wait` 传到 TestFlight。失败即整次构建失败。
+
+要点：
+
+1. **App**：`com.goim.kmp` → App ID `6840840914`（脚本默认值）。
+2. **签名**：node-mac 钥匙串 `~/Library/Keychains/iOSDevKeychain-db` 须含 `Apple Distribution: ShuanZhu Chai (8PHCHYD8X3)`，并对 Jenkins agent 用户可解锁（当前已是 no-timeout）。换机器时再改用 `IOS_DIST_P12` / `IOS_DIST_P12_PASSWORD`。
+3. **描述文件**：默认名 `GO-IM KMP App Store`；过期后 `asc profiles create --name "GO-IM KMP App Store" --profile-type IOS_APP_STORE --bundle com.goim.kmp --certificate <DISTRIBUTION_CERT_ID>` 重建。
+4. **同步脚本**：改完 `ci/jenkins/go-im.groovy` 后粘贴到 Jenkins 任务配置才会生效。
+
+本地试跑（在 `kmp/`，本机已有 iOSDevKeychain + ASC API Key 时）：
+
+```bash
+export VERSION=2.1.0 BUILD_NUMBER=1 UPLOAD_TESTFLIGHT=false
+export ASC_KEY_ID=… ASC_ISSUER_ID=… ASC_PRIVATE_KEY_PATH=… ASC_BYPASS_KEYCHAIN=1
+bash ci/ios-testflight.sh dist/GO-IM-$VERSION-ios.ipa
+```
 
 ## 生产环境
 

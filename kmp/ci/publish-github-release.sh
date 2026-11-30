@@ -37,7 +37,7 @@ notes="GO-IM KMP 客户端 ${VERSION}（commit ${GIT_COMMIT:0:7}，Jenkins #${BU
 |------|------|
 | \`GO-IM-${VERSION}-android.apk\` | Android 8.0+ |
 | \`GO-IM-${VERSION}-macos-arm64.dmg\` | macOS（Apple Silicon，已签名并公证） |
-| \`GO-IM-${VERSION}-ios-unsigned.ipa\` | iOS 16+，未签名，需自行重签名或侧载 |"
+| \`GO-IM-${VERSION}-ios.ipa\` | iOS 16+（App Store 签名；同包已上传 TestFlight） |"
 
 # 查询失败也可能只是网络问题：创建失败（含「已存在」）时下一轮重新查询
 for attempt in $(seq 1 $ATTEMPTS); do

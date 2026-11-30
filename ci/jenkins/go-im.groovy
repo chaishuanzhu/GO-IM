@@ -1,5 +1,5 @@
 // Jenkins 任务 go-im 的任务脚本（Pipeline script，非 SCM）：全端构建并发布。
-//   node-mac   Android APK、macOS DMG（Developer ID 签名 + 公证）、iOS 未签名 IPA
+//   node-mac   Android APK、macOS DMG（Developer ID 签名 + 公证）、iOS App Store IPA + TestFlight
 //   win-host   Windows MSI（jpackage 只能在目标系统上打包）
 //   ci-01      Linux DEB（容器内构建）；服务端 gateway / logic 多架构镜像推送 Docker Hub
 //   最后在 node-mac 汇总产物发布到 GitHub Release（tag v<VERSION>，已存在则覆盖同名产物）
@@ -10,16 +10,17 @@
 //
 // 任务参数：TAG（v<版本>，设置后版本号和提交取自 tag，忽略 BRANCH / VERSION）、BRANCH、VERSION、
 //           BUILD_ANDROID、BUILD_DESKTOP（macOS）、BUILD_IOS、BUILD_WINDOWS、BUILD_LINUX、
-//           BUILD_IMAGES、DOCKERHUB_NAMESPACE（留空 = Docker Hub 凭据的用户名）、PUBLISH、PRERELEASE、DEPLOY_TEST、
-//           DEPLOY_PROD（只对 TAG 构建生效）
+//           BUILD_IMAGES、DOCKERHUB_NAMESPACE（留空 = Docker Hub 凭据的用户名）、PUBLISH（GitHub Release + TestFlight）、
+//           PRERELEASE、DEPLOY_TEST、DEPLOY_PROD（只对 TAG 构建生效）
 // Jenkins 凭据：
 //   goim-android-keystore   Secret file             Android release keystore
 //   goim-android-signing    Username with password  用户名 = key alias，密码 = keystore / key 密码
 //   goim-macos-devid-p12    Secret file             Developer ID Application 证书 + 私钥（.p12）
 //   goim-macos-devid-password Secret text           上面 .p12 的密码
-//   goim-asc-api-key        Secret file             App Store Connect API Key（.p8），公证用
+//   goim-asc-api-key        Secret file             App Store Connect API Key（.p8），公证 / TestFlight 用
 //   goim-asc-api-ids        Username with password  用户名 = Key ID，密码 = Issuer ID
 //   github-token            Secret text             可写 Release 的 GitHub token
+//   iOS 签名：node-mac 本机 iOSDevKeychain 里的 Apple Distribution；也可设 IOS_DIST_P12 覆盖
 //   dockerhub               Username with password  Docker Hub 用户名 + Read & Write access token
 //   k8s-deployer-kubeconfig Secret file             ServiceAccount jenkins/deployer（在 go-im-test 有 edit 权限）
 //   goim-prod-ssh           SSH Username with private key  生产服务器 root，authorized_keys 限定只能执行
@@ -127,18 +128,19 @@ if (params.BUILD_ANDROID || params.BUILD_DESKTOP || params.BUILD_IOS) {
                         }
                         stage('iOS') {
                             if (!params.BUILD_IOS) { echo '跳过'; return }
-                            sh '''
-                                (cd iosApp && tuist generate --no-open)
-                                xcodebuild -workspace iosApp/iosApp.xcworkspace -scheme GOIMKMP -configuration Release \
-                                    -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ios \
-                                    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
-                                APP=build/ios/Build/Products/Release-iphoneos/GOIMKMP.app
-                                /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Info.plist"
-                                /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Info.plist"
-                                rm -rf build/ipa && mkdir -p build/ipa/Payload
-                                cp -R "$APP" build/ipa/Payload/
-                                (cd build/ipa && zip -qry "../../dist/GO-IM-$VERSION-ios-unsigned.ipa" Payload)
-                            '''
+                            // 签名、导出 App Store IPA、上传 TestFlight 见 kmp/ci/ios-testflight.sh
+                            // 默认用 node-mac 的 iOSDevKeychain（Apple Distribution）；ASC_APP_ID 默认 6840840914
+                            withCredentials([
+                                file(credentialsId: 'goim-asc-api-key', variable: 'ASC_PRIVATE_KEY_PATH'),
+                                usernamePassword(credentialsId: 'goim-asc-api-ids', usernameVariable: 'ASC_KEY_ID', passwordVariable: 'ASC_ISSUER_ID'),
+                            ]) {
+                                withEnv(["UPLOAD_TESTFLIGHT=${params.PUBLISH}"]) {
+                                    sh '''
+                                        export ASC_BYPASS_KEYCHAIN=1
+                                        bash ci/ios-testflight.sh "dist/GO-IM-$VERSION-ios.ipa"
+                                    '''
+                                }
+                            }
                         }
                         stash name: 'dist-apple', includes: 'dist/*', allowEmpty: true
                     }
@@ -276,7 +278,7 @@ stage('Publish') {
             def platforms = [
                 'android.apk': 'Android 8.0+',
                 'macos-arm64.dmg': 'macOS（Apple Silicon，已签名并公证）',
-                'ios-unsigned.ipa': 'iOS 16+，未签名，需自行重签名或侧载',
+                'ios.ipa': 'iOS 16+（App Store 签名；同包已上传 TestFlight）',
                 'windows-x64.msi': 'Windows 10/11 x64（未签名：SmartScreen 提示时选「仍要运行」）',
                 'linux-amd64.deb': 'Debian / Ubuntu x64（`sudo apt install ./GO-IM-*.deb`）',
             ]
