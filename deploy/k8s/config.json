@@ -103,7 +103,7 @@
             "rate_per_min": 60,
             "fcm_project_id": "",
             "apns_topic": "com.goim.kmp",
-            "apns_production": true
+            "apns_production": false
         },
 
         "recall_window_ms": 120000,

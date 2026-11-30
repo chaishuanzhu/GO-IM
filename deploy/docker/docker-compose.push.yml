@@ -1,0 +1,13 @@
+# 离线推送（FCM + APNs）可选叠加：
+#   1. 准备 secrets/apns.p12、secrets/fcm.json；.env 写 GOIM_APNS_P12_PASSWORD=...
+#   2. config.json → gateway.push.enabled=true，apns_topic、apns_production、fcm_project_id
+#   3. docker compose -f docker-compose.yml -f docker-compose.push.yml up -d gateway
+services:
+  gateway:
+    environment:
+      GOIM_APNS_P12_FILE: /etc/im-push/GOIM_APNS_P12
+      GOIM_APNS_P12_PASSWORD: ${GOIM_APNS_P12_PASSWORD:-}
+      GOIM_FCM_CREDENTIALS_FILE: /etc/im-push/GOIM_FCM_CREDENTIALS
+    volumes:
+      - ./secrets/apns.p12:/etc/im-push/GOIM_APNS_P12:ro
+      - ./secrets/fcm.json:/etc/im-push/GOIM_FCM_CREDENTIALS:ro
