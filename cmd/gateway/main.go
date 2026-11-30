@@ -402,7 +402,6 @@ func NewApp(cfg *configs.Config) (*App, error) {
 	}
 
 	// 在线状态:有 Redis 时每个网关维护一张位图(im:online:{node}),查询时合并所有网关。
-	var presence gateway.Presence
 	if rdb != nil {
 		node := cfg.Gateway.Grpc.NodeID
 		if node == "" {
@@ -412,7 +411,6 @@ func NewApp(cfg *configs.Config) (*App, error) {
 			node = "gateway"
 		}
 		rp := gateway.NewRedisPresence(rdb, hub, node)
-		presence = rp
 		hub.SetPresenceHook(func(uid string) {
 			rp.Changed(context.Background(), uid)
 			if webhooks != nil {
@@ -439,12 +437,7 @@ func NewApp(cfg *configs.Config) (*App, error) {
 			queue = push.NewMemoryQueue(2048)
 			log.Printf("[main] push: Redis unavailable, using in-memory queue (single-node only)")
 		}
-		var online push.OnlineChecker
-		if presence != nil {
-			online = presence
-		} else {
-			online = hubOnline{hub: hub}
-		}
+		fg := hubForeground{hub: hub}
 		nicks := push.UserNicknames{Get: func(ctx context.Context, uid string) (string, error) {
 			if userStore == nil {
 				return uid, nil
@@ -458,11 +451,13 @@ func NewApp(cfg *configs.Config) (*App, error) {
 			}
 			return uid, nil
 		}}
-		pub := push.NewPublisher(queue, online, nicks, cfg.Gateway.Push.IncludeBody)
+		pub := push.NewPublisher(queue, fg, nicks, cfg.Gateway.Push.IncludeBody)
+		router.SetPushNotify(pub.NotifyOffline)
 		hooked := &push.HookedOffline{Inner: offlineStore, Publisher: pub}
 		router.SetOfflineStore(hooked)
 		if grpcGW != nil {
 			grpcGW.SetOfflineStore(hooked)
+			grpcGW.SetPushNotify(router.TryPush)
 		}
 		senders := map[string]push.Sender{}
 		if creds := push.LoadFCMCredentials(); len(creds) > 0 {
@@ -588,13 +583,13 @@ func NewApp(cfg *configs.Config) (*App, error) {
 	}, nil
 }
 
-// hubOnline 在无 Redis Presence 时用本机 Hub 判断在线。
-type hubOnline struct{ hub *gateway.Hub }
+// hubForeground 用本机 Hub 判断用户是否有设备在前台（用于跳过系统推送）。
+type hubForeground struct{ hub *gateway.Hub }
 
-func (h hubOnline) Online(ctx context.Context, uids []string) map[string]bool {
+func (h hubForeground) Foreground(ctx context.Context, uids []string) map[string]bool {
 	out := make(map[string]bool, len(uids))
 	for _, uid := range uids {
-		out[uid] = h.hub.IsOnline(ctx, uid)
+		out[uid] = h.hub.IsForeground(ctx, uid)
 	}
 	return out
 }

@@ -92,8 +92,8 @@ func TestGroupSignalValidation(t *testing.T) {
 	if err := (&proto.Message{Cmd: proto.CmdSignal, To: "g_1"}).Validate(); err != nil {
 		t.Errorf("expected valid, got %v", err)
 	}
-	if err := (&proto.Message{Cmd: proto.CmdSignal + 1, To: "g_1"}).Validate(); err == nil {
-		t.Error("expected cmd beyond CmdSignal to be invalid")
+	if err := (&proto.Message{Cmd: proto.CmdAppState + 1, To: "g_1"}).Validate(); err == nil {
+		t.Error("expected cmd beyond CmdAppState to be invalid")
 	}
 	if !(&proto.Message{Cmd: proto.CmdSignal}).IsTransient() {
 		t.Error("CmdSignal should be transient")

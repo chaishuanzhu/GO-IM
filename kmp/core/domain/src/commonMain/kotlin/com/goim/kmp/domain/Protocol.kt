@@ -80,4 +80,7 @@ sealed interface OutboundEnvelope {
         val dataJson: String = "{}",
         val chatType: ChatType = ChatType.GROUP,
     ) : OutboundEnvelope
+
+    /** 前后台状态：content 为 `foreground` / `background`。 */
+    data class AppState(val foreground: Boolean) : OutboundEnvelope
 }

@@ -439,6 +439,14 @@ class ConnectionRepositoryImpl(
                     need_ack = false,
                 )
             }
+            is OutboundEnvelope.AppState -> WireMessage(
+                cmd = Cmd.APP_STATE,
+                seq = nextSeq(),
+                from = user.uid,
+                content = if (envelope.foreground) "foreground" else "background",
+                timestamp = now,
+                need_ack = false,
+            )
         }
     }
 

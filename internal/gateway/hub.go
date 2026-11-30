@@ -215,6 +215,18 @@ func (h *Hub) IsOnline(ctx context.Context, uid string) bool {
 	return len(h.clients[uid]) > 0
 }
 
+// IsForeground 如果用户任一设备报告在前台则返回 true。
+func (h *Hub) IsForeground(ctx context.Context, uid string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, c := range h.clients[uid] {
+		if c.IsForeground() {
+			return true
+		}
+	}
+	return false
+}
+
 // StoreOffline 为离线用户排队存储一条消息。
 // 当队列超过配置上限时,丢弃最旧的消息并记录日志。
 func (h *Hub) StoreOffline(ctx context.Context, uid string, msg *proto.Message) {

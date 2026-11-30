@@ -9,9 +9,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// OnlineChecker 集群在线查询（任一台网关有连接则跳过推送）。
-type OnlineChecker interface {
-	Online(ctx context.Context, uids []string) map[string]bool
+// ForegroundChecker 查询用户是否有设备在前台（有则跳过系统推送）。
+// 与「是否有长连接」解耦：后台挂起但 socket 仍活着时也应推送。
+type ForegroundChecker interface {
+	Foreground(ctx context.Context, uids []string) map[string]bool
 }
 
 // NicknameLookup 推送标题用昵称。
@@ -19,27 +20,27 @@ type NicknameLookup interface {
 	Nickname(ctx context.Context, uid string) string
 }
 
-// Publisher 在离线落库后非阻塞入队。
+// Publisher 在消息需提醒且用户不在前台时非阻塞入队。
 type Publisher struct {
 	Queue       Queue
-	Online      OnlineChecker
+	Foreground  ForegroundChecker
 	Nicknames   NicknameLookup
 	IncludeBody bool
 	enabled     bool
 }
 
 // NewPublisher 创建发布器；queue 为 nil 时为 no-op。
-func NewPublisher(q Queue, online OnlineChecker, nicks NicknameLookup, includeBody bool) *Publisher {
-	return &Publisher{Queue: q, Online: online, Nicknames: nicks, IncludeBody: includeBody, enabled: q != nil}
+func NewPublisher(q Queue, fg ForegroundChecker, nicks NicknameLookup, includeBody bool) *Publisher {
+	return &Publisher{Queue: q, Foreground: fg, Nicknames: nicks, IncludeBody: includeBody, enabled: q != nil}
 }
 
-// NotifyOffline 在 StoreOffline 之后调用；热路径不阻塞。
+// NotifyOffline 在 StoreOffline / 在线但后台投递后调用；热路径不阻塞。
 func (p *Publisher) NotifyOffline(ctx context.Context, uid string, msg *proto.Message) {
 	if p == nil || !p.enabled || !ShouldNotify(msg) {
 		return
 	}
-	if p.Online != nil {
-		if on := p.Online.Online(ctx, []string{uid}); on[uid] {
+	if p.Foreground != nil {
+		if fg := p.Foreground.Foreground(ctx, []string{uid}); fg[uid] {
 			return
 		}
 	}

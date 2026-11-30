@@ -248,7 +248,7 @@ fun HostImTab(client: GoImClient) {
 
 ## 8. 离线推送（FCM + APNs，仅自有客户端）
 
-用户**所有设备**都不在 IM 长连时，网关在写入离线队列后异步经 **FCM / APNs** 弹系统通知；点开 App 后仍走现有 `CmdOffline` / 历史补齐。在线、聊天室、Signal / Typing **不推**。嵌入式宿主（Paircast）本阶段不做推送。
+用户**没有任何设备在前台**时（含：完全离线，或长连仍在但 App 在后台），网关经 **FCM / APNs** 弹系统通知；点开 App 后仍走现有 `CmdOffline` / 历史补齐。客户端须发 `CmdAppState`（26，Content=`foreground`|`background`）；`GoImSession.onForeground` / `onBackground` 已封装。有任一设备前台、聊天室、Signal / Typing **不推**。嵌入式宿主（Paircast）本阶段不做推送。
 
 ### 服务端
 

@@ -45,13 +45,16 @@ class GoImSession internal constructor(
     val signals: Flow<InboundEvent.Signal> =
         connection.inboundEvents.filterIsInstance()
 
-    /** 前台恢复：补连。 */
+    /** 前台恢复：补连并上报 CmdAppState=foreground（有前台设备时服务端跳过系统推送）。 */
     suspend fun onForeground() {
         runCatching { connection.ensureConnected() }
+        runCatching { connection.send(OutboundEnvelope.AppState(foreground = true)) }
     }
 
-    /** 后台占位（当前实现无额外动作；保留给宿主统一生命周期）。 */
-    fun onBackground() = Unit
+    /** 进入后台：上报 CmdAppState=background（无前台设备时服务端可推系统通知）。 */
+    suspend fun onBackground() {
+        runCatching { connection.send(OutboundEnvelope.AppState(foreground = false)) }
+    }
 
     suspend fun sendText(peer: String, text: String, chatType: ChatType = ChatType.SINGLE): Message =
         messages.sendText(peer, chatType, text, user)

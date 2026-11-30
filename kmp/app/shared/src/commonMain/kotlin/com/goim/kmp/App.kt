@@ -42,6 +42,7 @@ import com.goim.kmp.designsystem.GoImDimens
 import com.goim.kmp.designsystem.GoImTheme
 import com.goim.kmp.designsystem.LocalTitleBarInset
 import com.goim.kmp.designsystem.TitleBarInset
+import com.goim.kmp.domain.OutboundEnvelope
 import com.goim.kmp.domain.ServerSettingsRepository
 import com.goim.kmp.model.Appearance
 import com.goim.kmp.navigation.AuthNavHost
@@ -162,15 +163,22 @@ fun App(titleBarHeight: Dp = 0.dp, titleBar: @Composable () -> Unit = {}) {
     }
 }
 
-/** 回到前台、网络恢复时补连（对齐 iOS `scenePhase` / `NWPathMonitor`）。 */
+/** 回到前台、网络恢复时补连；并上报前后台（对齐 iOS `scenePhase` / `NWPathMonitor`）。 */
 @Composable
 private fun ConnectionKeeper(session: UserSession) {
     val scope = rememberCoroutineScope()
     val context = koinInject<PlatformContext>()
 
     LifecycleResumeEffect(session) {
-        scope.launch { runCatching { session.connection.ensureConnected() } }
-        onPauseOrDispose { }
+        scope.launch {
+            runCatching { session.connection.ensureConnected() }
+            runCatching { session.connection.send(OutboundEnvelope.AppState(foreground = true)) }
+        }
+        onPauseOrDispose {
+            scope.launch {
+                runCatching { session.connection.send(OutboundEnvelope.AppState(foreground = false)) }
+            }
+        }
     }
     LaunchedEffect(session) {
         var previous: Boolean? = null

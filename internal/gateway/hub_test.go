@@ -19,6 +19,7 @@ func newTestClient(t *testing.T, uid, username string) *Client {
 		send:          make(chan []byte, 256),
 		closed:        make(chan struct{}),
 		lastHeartbeat: time.Now(),
+		foreground:    true,
 	}
 }
 
@@ -65,6 +66,29 @@ func TestIsOnline(t *testing.T) {
 	h.Unregister(context.Background(), alice)
 	if h.IsOnline(context.Background(), "alice") {
 		t.Error("alice should be offline after Unregister")
+	}
+}
+
+func TestIsForeground(t *testing.T) {
+	h := NewHub(100)
+	ctx := context.Background()
+	if h.IsForeground(ctx, "alice") {
+		t.Fatal("offline user should not be foreground")
+	}
+	c := newTestClient(t, "alice", "Alice")
+	h.Register(ctx, c)
+	if !h.IsForeground(ctx, "alice") {
+		t.Fatal("new connection defaults to foreground")
+	}
+	c.SetForeground(false)
+	if h.IsForeground(ctx, "alice") {
+		t.Fatal("expected background after SetForeground(false)")
+	}
+	c2 := newTestClient(t, "alice", "Alice")
+	c2.SetDevice("phone2", "android")
+	h.Register(ctx, c2)
+	if !h.IsForeground(ctx, "alice") {
+		t.Fatal("second device foreground should make user foreground")
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,6 +65,9 @@ type Router struct {
 	// 消息事件(webhook)与发送前回调,nil = 不启用。
 	events     MessageEvents
 	beforeSend BeforeSendHook
+
+	// 系统推送通知(nil = 不启用)。在线但后台时也会调用。
+	pushNotify func(ctx context.Context, uid string, msg *proto.Message)
 
 	// Prometheus 指标记录器(nil = 未接入,所有指标调用为 no-op)。
 	metrics *observability.Metrics
@@ -245,6 +249,27 @@ func DefaultRouterConfig() RouterConfig {
 }
 
 // NewRouter 创建一个 Router。限流通过 SetRateLimitConfig 单独设置。
+// SetPushNotify 注入系统推送回调（用户不在前台时提醒）。
+func (r *Router) SetPushNotify(fn func(ctx context.Context, uid string, msg *proto.Message)) {
+	r.pushNotify = fn
+}
+
+// TryPush 供跨网关投递成功后调用；内部走 maybePush（聊天室等会跳过）。
+func (r *Router) TryPush(ctx context.Context, uid string, msg *proto.Message) {
+	r.maybePush(ctx, uid, msg)
+}
+
+// maybePush 在消息已投递/落库后尝试系统推送；聊天室不推。
+func (r *Router) maybePush(ctx context.Context, uid string, msg *proto.Message) {
+	if r.pushNotify == nil || msg == nil || uid == "" {
+		return
+	}
+	if msg.ChatType == proto.ChatTypeGroup && r.isChatroom(ctx, msg.To) {
+		return
+	}
+	r.pushNotify(ctx, uid, msg)
+}
+
 // SetOfflineStore 替换离线存储（例如挂接推送 HookedOffline）。
 func (r *Router) SetOfflineStore(offline OfflineStore) {
 	if offline != nil {
@@ -658,6 +683,8 @@ func (r *Router) Route(ctx context.Context, sender *Client, msg *proto.Message) 
 		r.handleForward(ctx, sender, msg)
 	case proto.CmdEdit:
 		r.handleEdit(ctx, sender, msg)
+	case proto.CmdAppState:
+		r.handleAppState(ctx, sender, msg)
 	case proto.CmdKick:
 		// 仅服务器发起;客户端不应发送此命令
 		log.Printf("[router] unexpected CmdKick from %s — ignored", sender.UID)
@@ -673,6 +700,18 @@ func (r *Router) handleHeartbeat(ctx context.Context, sender *Client, msg *proto
 		Timestamp: time.Now().UnixMilli(),
 	}
 	sender.Send(resp)
+}
+
+// handleAppState 更新该连接的前后台状态（Content: foreground/background 或 1/0）。
+func (r *Router) handleAppState(_ context.Context, sender *Client, msg *proto.Message) {
+	switch strings.TrimSpace(strings.ToLower(msg.Content)) {
+	case "foreground", "fg", "1", "true", "online":
+		sender.SetForeground(true)
+	case "background", "bg", "0", "false", "offline":
+		sender.SetForeground(false)
+	default:
+		log.Printf("[router] CmdAppState from %s ignored: %q", sender.UID, msg.Content)
+	}
 }
 
 // handleRecall 处理消息撤回请求。发送方请求删除一条已发送的消息。
@@ -1991,6 +2030,7 @@ func (r *Router) sendLocal(ctx context.Context, uid string, msg *proto.Message, 
 
 // deliverToUser 投递给 uid 的所有设备:本节点没有连接时交给 routeOrStoreOffline(跨网关转发或离线存储);
 // 有设备发送失败时转存离线,重连后补发(客户端按 msg_id 去重,已收到的设备不会重复显示)。
+// 本节点全部在线投递成功时尝试系统推送（用户无前台设备才会真正发出）。
 func (r *Router) deliverToUser(ctx context.Context, uid string, msg *proto.Message) (found, failed bool) {
 	found, failed = r.sendLocal(ctx, uid, msg, nil)
 	switch {
@@ -1998,6 +2038,8 @@ func (r *Router) deliverToUser(ctx context.Context, uid string, msg *proto.Messa
 		r.routeOrStoreOffline(ctx, uid, msg)
 	case failed:
 		r.offline.StoreOffline(ctx, uid, msg)
+	default:
+		r.maybePush(ctx, uid, msg)
 	}
 	return found, failed
 }

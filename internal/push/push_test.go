@@ -86,12 +86,12 @@ func TestMemoryTokenStore(t *testing.T) {
 	}
 }
 
-type fakeOnline struct{ on map[string]bool }
+type fakeForeground struct{ fg map[string]bool }
 
-func (f fakeOnline) Online(_ context.Context, uids []string) map[string]bool {
+func (f fakeForeground) Foreground(_ context.Context, uids []string) map[string]bool {
 	out := make(map[string]bool, len(uids))
 	for _, u := range uids {
-		out[u] = f.on[u]
+		out[u] = f.fg[u]
 	}
 	return out
 }
@@ -111,22 +111,39 @@ func (r *recordingSender) Send(_ context.Context, token string, n Notification) 
 	return SendResult{}
 }
 
-func TestPublisherSkipsOnline(t *testing.T) {
+func TestPublisherSkipsForeground(t *testing.T) {
 	q := NewMemoryQueue(8)
-	pub := NewPublisher(q, fakeOnline{on: map[string]bool{"bob": true}}, nil, false)
+	pub := NewPublisher(q, fakeForeground{fg: map[string]bool{"bob": true}}, nil, false)
 	pub.NotifyOffline(context.Background(), "bob", &proto.Message{Cmd: proto.CmdChat, From: "alice", To: "bob", MsgId: 1})
 	time.Sleep(50 * time.Millisecond)
 	select {
 	case <-q.ch:
-		t.Fatal("should not enqueue when online")
+		t.Fatal("should not enqueue when foreground")
 	default:
 	}
+}
+
+func TestPublisherEnqueuesBackground(t *testing.T) {
+	q := NewMemoryQueue(8)
+	pub := NewPublisher(q, fakeForeground{fg: map[string]bool{"bob": false}}, nil, false)
+	pub.NotifyOffline(context.Background(), "bob", &proto.Message{Cmd: proto.CmdChat, From: "alice", To: "bob", MsgId: 2, Content: "hi"})
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		batch, _ := q.Next(context.Background(), 10*time.Millisecond)
+		if len(batch) > 0 {
+			if batch[0].UID != "bob" {
+				t.Fatalf("uid: %s", batch[0].UID)
+			}
+			return
+		}
+	}
+	t.Fatal("timeout waiting enqueue for background user")
 }
 
 func TestHookedOfflineEnqueues(t *testing.T) {
 	inner := &memOffline{}
 	q := NewMemoryQueue(8)
-	pub := NewPublisher(q, fakeOnline{}, nil, true)
+	pub := NewPublisher(q, fakeForeground{}, nil, true)
 	h := &HookedOffline{Inner: inner, Publisher: pub}
 	msg := &proto.Message{Cmd: proto.CmdChat, From: "alice", To: "bob", MsgId: 42, Content: "hi", MsgType: proto.MsgTypeText}
 	h.StoreOffline(context.Background(), "bob", msg)
