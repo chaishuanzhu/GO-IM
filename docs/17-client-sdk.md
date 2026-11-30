@@ -255,7 +255,7 @@ fun HostImTab(client: GoImClient) {
 - 配置 `gateway.push`（默认 `enabled: false`），见 `configs/config.example.json`。
 - 密钥（勿写入 JSON）：
   - `GOIM_FCM_CREDENTIALS` 或 `GOIM_FCM_CREDENTIALS_FILE`：Firebase 服务账号 JSON
-  - `GOIM_APNS_P12` 或 `GOIM_APNS_P12_FILE`：APNs `.p12/.pfx`；`GOIM_APNS_P12_PASSWORD`：证书密码；另配 `apns_topic`（bundle id）
+  - `GOIM_APNS_P12` 或 `GOIM_APNS_P12_FILE`：APNs `.p12/.pfx`；`GOIM_APNS_P12_PASSWORD`：证书密码；另配 `apns_topic`（bundle id）、`apns_production`（**TestFlight / App Store 必须为 `true`**；仅 Xcode 开发描述文件用 sandbox。配错会 `BadDeviceToken`）
 - HTTP：`POST` / `DELETE` `/device/push-token`（JWT），字段 `device_id`、`provider`（`fcm`|`apns`）、`platform`、`push_token`；JWT 认证字段仍是 `token`
 - 存储：Redis Hash `im:push:token:{uid}`，无 Redis 时 MySQL `user_push_tokens`；队列 Redis Stream `im:push:queue`
 
