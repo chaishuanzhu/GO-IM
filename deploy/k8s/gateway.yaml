@@ -58,6 +58,11 @@ spec:
           env:
             - { name: CONFIG_PATH, value: /etc/im/config.json }
             - { name: TZ, value: Asia/Shanghai }
+            - { name: GOIM_FCM_CREDENTIALS_FILE, value: /etc/im-push/GOIM_FCM_CREDENTIALS }
+            - { name: GOIM_APNS_P12_FILE, value: /etc/im-push/GOIM_APNS_P12 }
+            - name: GOIM_APNS_P12_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: goim-push, key: GOIM_APNS_P12_PASSWORD, optional: true }
             - name: GOIM_MAIL_PASSWORD
               valueFrom:
                 secretKeyRef: { name: goim-infra, key: MAIL_PASSWORD, optional: true }
@@ -89,7 +94,14 @@ spec:
             - name: config
               mountPath: /etc/im
               readOnly: true
+            - name: push-secret
+              mountPath: /etc/im-push
+              readOnly: true
       volumes:
         - name: config
           secret:
             secretName: goim-config
+        - name: push-secret
+          secret:
+            secretName: goim-push
+            optional: true

@@ -266,7 +266,20 @@ func (s *MySQLStore) migrate() error {
 			PRIMARY KEY (uid, friend_uid)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
 
-	for _, ddl := range []string{userTable, uidSeqTable, msgTable, groupTable, groupMembersTable, unreadTable, friendsTable, friendRequestsTable, friendRemarksTable, filesTable, fileRefsTable, settingsTable} {
+	// FCM / APNs 设备推送令牌（自有客户端离线通知）。
+	pushTokensTable := `
+		CREATE TABLE IF NOT EXISTS user_push_tokens (
+			uid        VARCHAR(64)  NOT NULL,
+			device_id  VARCHAR(64)  NOT NULL,
+			provider   VARCHAR(16)  NOT NULL,
+			platform   VARCHAR(16)  NOT NULL,
+			token      TEXT         NOT NULL,
+			updated_at BIGINT       NOT NULL,
+			PRIMARY KEY (uid, device_id),
+			INDEX idx_push_uid (uid)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
+
+	for _, ddl := range []string{userTable, uidSeqTable, msgTable, groupTable, groupMembersTable, unreadTable, friendsTable, friendRequestsTable, friendRemarksTable, filesTable, fileRefsTable, settingsTable, pushTokensTable} {
 		if _, err := s.db.Exec(ddl); err != nil {
 			return fmt.Errorf("exec ddl: %w", err)
 		}
@@ -633,13 +646,31 @@ func (s *MySQLStore) Save(ctx context.Context, msg *proto.Message) error {
 	return nil
 }
 
-// SaveBatch 使用单条多值 INSERT 持久化一批消息。
+// saveBatchMaxRows 限制单条 INSERT 的行数。
+// 每行 10 个占位符；MySQL 预处理语句上限 65535，故 500 行 = 5000 占位符留足余量。
+// 压测积压回放时若整批上万行，会触发 Error 1390 并在 consumer 侧越积越大直至 OOM。
+const saveBatchMaxRows = 500
+
+// SaveBatch 使用多值 INSERT 持久化一批消息（超长自动分片）。
 // msg_id 主键配合 INSERT IGNORE 提供幂等性，适用于重试与 Kafka 重放。
 func (s *MySQLStore) SaveBatch(ctx context.Context, messages []*proto.Message) error {
 	if len(messages) == 0 {
 		return nil
 	}
+	for start := 0; start < len(messages); {
+		end := start + saveBatchMaxRows
+		if end > len(messages) {
+			end = len(messages)
+		}
+		if err := s.saveBatchChunk(ctx, messages[start:end]); err != nil {
+			return err
+		}
+		start = end
+	}
+	return nil
+}
 
+func (s *MySQLStore) saveBatchChunk(ctx context.Context, messages []*proto.Message) error {
 	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
 	var query strings.Builder
 	query.Grow(160 + len(messages)*len(row))

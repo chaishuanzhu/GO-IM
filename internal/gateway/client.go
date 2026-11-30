@@ -39,6 +39,11 @@ type Client struct {
 	// 应用层心跳跟踪(两种传输方式共用)。
 	lastHeartbeat time.Time
 	heartbeatMu   sync.Mutex
+
+	// Foreground 表示该连接对应的 App 是否在前台；默认 true（刚连上通常正在使用）。
+	// 由 CmdAppState 更新；推送判定：用户任一设备前台则跳过系统推送。
+	foreground   bool
+	foregroundMu sync.RWMutex
 }
 
 // NewClient 用 Transport 创建 Client 并注册它。
@@ -53,7 +58,22 @@ func NewClient(uid, nickname string, transport Transport, clients ClientRegistry
 		kick:          make(chan []byte, 1),
 		closed:        make(chan struct{}),
 		lastHeartbeat: time.Now(),
+		foreground:    true,
 	}
+}
+
+// SetForeground 更新该连接的前台状态。
+func (c *Client) SetForeground(fg bool) {
+	c.foregroundMu.Lock()
+	c.foreground = fg
+	c.foregroundMu.Unlock()
+}
+
+// IsForeground 返回该连接是否在前台。
+func (c *Client) IsForeground() bool {
+	c.foregroundMu.RLock()
+	defer c.foregroundMu.RUnlock()
+	return c.foreground
 }
 
 // SetDevice 记录连接所属设备;需在 Register 之前调用。

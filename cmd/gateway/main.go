@@ -22,6 +22,7 @@ import (
 	"github.com/im/internal/observability"
 	"github.com/im/internal/pkg/jwt"
 	"github.com/im/internal/pkg/snowflake"
+	"github.com/im/internal/push"
 	"github.com/im/internal/repo"
 	"github.com/im/internal/serverapi"
 	"github.com/im/internal/webhook"
@@ -49,6 +50,8 @@ type App struct {
 	serverApps    *serverapi.Registry
 	webhooks      *webhook.Publisher // 没有接入方配置 webhook_url 时为 nil
 	webhookDisp   *webhook.Dispatcher
+	grpcHandler   *gateway.GrpcGatewayServer // 多网关禁用时为 nil；用于挂接推送 Offline hook
+	pushCancel    context.CancelFunc         // 推送 Dispatcher 取消
 }
 
 // NewApp 根据配置初始化所有应用组件。
@@ -207,6 +210,7 @@ func NewApp(cfg *configs.Config) (*App, error) {
 	var grpcForwarder *gateway.GrpcForwarder
 	var grpcSrv *grpc.Server
 	var clusterMgr *gateway.ClusterManager
+	var grpcGW *gateway.GrpcGatewayServer
 
 	if cfg.Gateway.Grpc.Addr != "" && cfg.Gateway.Grpc.NodeID != "" {
 		// 构建包含所有对端节点与自身的哈希环。
@@ -231,12 +235,13 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		router.SetThisNodeID(cfg.Gateway.Grpc.NodeID)
 
 		// 创建处理传入转发消息的 gRPC 服务器处理器。
-		grpcHandler := gateway.NewGrpcGatewayServer(hub, offlineStore, cfg.Gateway.Grpc.NodeID)
-		grpcHandler.SetOnlineOnly(router.OnlineOnly)
-		grpcSrv, err = gateway.StartGrpcServer(cfg.Gateway.Grpc.Addr, grpcHandler)
+		grpcGW = gateway.NewGrpcGatewayServer(hub, offlineStore, cfg.Gateway.Grpc.NodeID)
+		grpcGW.SetOnlineOnly(router.OnlineOnly)
+		grpcSrv, err = gateway.StartGrpcServer(cfg.Gateway.Grpc.Addr, grpcGW)
 		if err != nil {
 			log.Printf("[main] gRPC server start failed (%v), continuing without multi-gateway", err)
 			grpcSrv = nil
+			grpcGW = nil
 		}
 
 		// 设置动态集群（健康检查 + 可选的 Redis 服务发现）。
@@ -405,15 +410,94 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		if node == "" {
 			node = "gateway"
 		}
-		presence := gateway.NewRedisPresence(rdb, hub, node)
+		rp := gateway.NewRedisPresence(rdb, hub, node)
 		hub.SetPresenceHook(func(uid string) {
-			presence.Changed(context.Background(), uid)
+			rp.Changed(context.Background(), uid)
 			if webhooks != nil {
 				webhookPresence(uid)
 			}
 		})
-		server.SetPresence(presence)
+		server.SetPresence(rp)
 		log.Printf("[main] presence: redis bitmap (node=%s)", node)
+	}
+
+	// --- 离线推送 FCM / APNs（自有客户端；push.enabled 默认 false）---
+	var pushCancel context.CancelFunc
+	if cfg.Gateway.Push.Enabled {
+		tokenStore := setupPushTokenStore(rdb, mysqlStore)
+		server.SetPushTokenStore(tokenStore)
+		var queue push.Queue
+		if rdb != nil {
+			consumer := cfg.Gateway.Grpc.NodeID
+			if consumer == "" {
+				consumer, _ = os.Hostname()
+			}
+			queue = push.NewRedisQueue(rdb, consumer)
+		} else {
+			queue = push.NewMemoryQueue(2048)
+			log.Printf("[main] push: Redis unavailable, using in-memory queue (single-node only)")
+		}
+		fg := hubForeground{hub: hub}
+		nicks := push.UserNicknames{Get: func(ctx context.Context, uid string) (string, error) {
+			if userStore == nil {
+				return uid, nil
+			}
+			u, err := userStore.GetByUID(ctx, uid)
+			if err != nil || u == nil {
+				return uid, err
+			}
+			if u.Nickname != "" {
+				return u.Nickname, nil
+			}
+			return uid, nil
+		}}
+		pub := push.NewPublisher(queue, fg, nicks, cfg.Gateway.Push.IncludeBody)
+		router.SetPushNotify(pub.NotifyOffline)
+		hooked := &push.HookedOffline{Inner: offlineStore, Publisher: pub}
+		router.SetOfflineStore(hooked)
+		if grpcGW != nil {
+			grpcGW.SetOfflineStore(hooked)
+			grpcGW.SetPushNotify(router.TryPush)
+		}
+		senders := map[string]push.Sender{}
+		if creds := push.LoadFCMCredentials(); len(creds) > 0 {
+			if s, err := push.NewFCMSender(push.FCMConfig{
+				ProjectID: cfg.Gateway.Push.FCMProjectID, CredentialsJSON: creds,
+			}); err != nil {
+				log.Printf("[main] push: FCM init failed: %v", err)
+			} else {
+				senders[push.ProviderFCM] = s
+				log.Printf("[main] push: FCM enabled")
+			}
+		} else {
+			log.Printf("[main] push: FCM credentials missing (GOIM_FCM_CREDENTIALS / _FILE)")
+		}
+		if cert := push.LoadAPNsCertificate(); len(cert) > 0 {
+			if s, err := push.NewAPNsSender(push.APNsConfig{
+				Topic: cfg.Gateway.Push.APNsTopic,
+				P12:   cert, P12Password: push.LoadAPNsCertificatePassword(),
+				Production: cfg.Gateway.Push.APNsProduction,
+			}); err != nil {
+				log.Printf("[main] push: APNs init failed: %v", err)
+			} else {
+				senders[push.ProviderAPNs] = s
+				log.Printf("[main] push: APNs enabled (production=%v)", cfg.Gateway.Push.APNsProduction)
+			}
+		} else {
+			log.Printf("[main] push: APNs certificate missing (GOIM_APNS_P12 / _FILE)")
+		}
+		debounce := push.NewDebouncer(rdb, cfg.Gateway.Push.DebounceSec)
+		disp := &push.Dispatcher{
+			Queue: queue, Tokens: tokenStore, Senders: senders,
+			Debounce: debounce, RatePerMin: cfg.Gateway.Push.RatePerMin,
+		}
+		pctx, cancel := context.WithCancel(context.Background())
+		pushCancel = cancel
+		disp.Start(pctx)
+		log.Printf("[main] push: enabled (debounce=%ds rate=%d/min include_body=%v)",
+			cfg.Gateway.Push.DebounceSec, cfg.Gateway.Push.RatePerMin, cfg.Gateway.Push.IncludeBody)
+	} else {
+		log.Printf("[main] push: disabled (gateway.push.enabled=false)")
 	}
 
 	// --- 邮箱验证码(注册 / 找回密码 / 绑定邮箱) ---
@@ -494,7 +578,41 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		serverApps:    serverApps,
 		webhooks:      webhooks,
 		webhookDisp:   webhookDispatcher,
+		grpcHandler:   grpcGW,
+		pushCancel:    pushCancel,
 	}, nil
+}
+
+// hubForeground 用本机 Hub 判断用户是否有设备在前台（用于跳过系统推送）。
+type hubForeground struct{ hub *gateway.Hub }
+
+func (h hubForeground) Foreground(ctx context.Context, uids []string) map[string]bool {
+	out := make(map[string]bool, len(uids))
+	for _, uid := range uids {
+		out[uid] = h.hub.IsForeground(ctx, uid)
+	}
+	return out
+}
+
+func setupPushTokenStore(rdb *redis.Client, mysqlStore *repo.MySQLStore) push.TokenStore {
+	var redisStore, mysqlTok push.TokenStore
+	if rdb != nil {
+		redisStore = push.NewRedisTokenStore(rdb)
+	}
+	if mysqlStore != nil {
+		mysqlTok = push.NewMySQLTokenStore(mysqlStore.DB())
+	}
+	switch {
+	case redisStore != nil && mysqlTok != nil:
+		return &push.FallbackTokenStore{Primary: redisStore, Secondary: mysqlTok}
+	case redisStore != nil:
+		return redisStore
+	case mysqlTok != nil:
+		return mysqlTok
+	default:
+		log.Printf("[main] push: no Redis/MySQL, using in-memory token store")
+		return push.NewMemoryTokenStore()
+	}
 }
 
 // gatewayWorkerIDs 是网关从 Redis 租用 worker ID 的范围（logic 用 512-1023）。
@@ -523,6 +641,10 @@ func newSnowflake(rdb *redis.Client, fixedID int64) (*snowflake.Generator, *snow
 
 // Close 按依赖顺序清理应用资源。
 func (app *App) Close() {
+	if app.pushCancel != nil {
+		app.pushCancel()
+	}
+
 	// 1. 停止后台 goroutine（DedupCache、RateLimiter）。
 	if app.router != nil {
 		app.router.Stop()
@@ -641,6 +763,8 @@ func (app *App) Run(ctx context.Context) error {
 	mux.HandleFunc("/friend/remove", app.Server.HandleFriendRemove)
 	mux.HandleFunc("/friend/remark", app.Server.HandleFriendRemark)
 	mux.HandleFunc("/friend/list", app.Server.HandleFriendList)
+
+	mux.HandleFunc("/device/push-token", app.Server.HandlePushToken)
 
 	transport := app.Config.Gateway.Transport
 	if transport == "" {

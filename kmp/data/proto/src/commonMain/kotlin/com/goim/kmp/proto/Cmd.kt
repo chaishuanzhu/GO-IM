@@ -28,6 +28,7 @@ object Cmd {
     const val FORWARD = 23
     const val EDIT = 24
     const val SIGNAL = 25
+    const val APP_STATE = 26
 }
 
 object ChatType {

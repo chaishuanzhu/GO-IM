@@ -43,10 +43,15 @@ let project = Project(
             ],
             settings: .settings(
                 base: [
+                    "CODE_SIGN_ENTITLEMENTS": "iosApp/Sources/GOIMKMP.entitlements",
                     "SWIFT_VERSION": "5.0",
                     "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
                     "FRAMEWORK_SEARCH_PATHS": "$(inherited) $(SRCROOT)/../app/shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)",
                     "OTHER_LDFLAGS": "$(inherited) -framework Shared",
+                ],
+                configurations: [
+                    .debug(name: "Debug", settings: ["APS_ENVIRONMENT": "development"]),
+                    .release(name: "Release", settings: ["APS_ENVIRONMENT": "production"]),
                 ]
             )
         ),

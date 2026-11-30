@@ -21,11 +21,26 @@ type GrpcGatewayServer struct {
 
 	// onlineOnly 判断消息是否只投在线连接（不转存离线）；nil 时只看 IsTransient。
 	onlineOnly func(context.Context, *proto.Message) bool
+
+	// pushNotify 本节点在线投递成功后尝试系统推送（无前台设备才发）。
+	pushNotify func(ctx context.Context, uid string, msg *proto.Message)
 }
 
 // SetOnlineOnly 设置只投在线连接的判断（Router.OnlineOnly，含聊天室消息）。
 func (s *GrpcGatewayServer) SetOnlineOnly(fn func(context.Context, *proto.Message) bool) {
 	s.onlineOnly = fn
+}
+
+// SetOfflineStore 替换离线存储（与 Router 同步挂接推送钩子）。
+func (s *GrpcGatewayServer) SetOfflineStore(offline OfflineStore) {
+	if offline != nil {
+		s.offline = offline
+	}
+}
+
+// SetPushNotify 注入系统推送回调（与 Router 一致）。
+func (s *GrpcGatewayServer) SetPushNotify(fn func(ctx context.Context, uid string, msg *proto.Message)) {
+	s.pushNotify = fn
 }
 
 func (s *GrpcGatewayServer) isOnlineOnly(ctx context.Context, msg *proto.Message) bool {
@@ -83,6 +98,9 @@ func (s *GrpcGatewayServer) ForwardMessage(ctx context.Context, req *proto.Forwa
 			log.Printf("[grpc-server] node=%s: target %s online but send failed, stored offline: %v",
 				s.nodeID, req.Uid, sendErr)
 			return &proto.ForwardResponse{Delivered: false, Error: sendErr.Error()}, nil
+		}
+		if s.pushNotify != nil {
+			s.pushNotify(ctx, req.Uid, req.Message)
 		}
 		return &proto.ForwardResponse{Delivered: true}, nil
 	}

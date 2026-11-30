@@ -51,6 +51,10 @@ const (
 	// 瞬时信令（如同步播放控制、业务自定义在线通知）：chat_type=1 发给单个用户，否则发给群（To 为群 ID）。
 	// 只投递给在线连接（含跨网关），不持久化、不进离线队列、不计未读、不回 Ack。
 	CmdSignal int32 = 25
+
+	// 客户端前后台状态：Content 为 "foreground" / "background"（或 "1" / "0"）。
+	// 用于离线推送判定：只要该用户没有任何设备在前台，就允许推送。
+	CmdAppState int32 = 26
 )
 
 // 聊天类型。
@@ -82,7 +86,7 @@ func (m *Message) IsTransient() bool {
 
 // Validate 检查消息的命令类型所对应的字段是否有效。
 func (m *Message) Validate() error {
-	if m.Cmd <= CmdNone || m.Cmd > CmdSignal {
+	if m.Cmd <= CmdNone || m.Cmd > CmdAppState {
 		return errors.New("invalid command")
 	}
 	if (m.Cmd == CmdChat || m.Cmd == CmdHistory || m.Cmd == CmdReadReceipt || m.Cmd == CmdFile || m.Cmd == CmdRecall || m.Cmd == CmdFriendRequest || m.Cmd == CmdFriendResponse || m.Cmd == CmdForward || m.Cmd == CmdEdit || m.Cmd == CmdSignal) && m.To == "" {

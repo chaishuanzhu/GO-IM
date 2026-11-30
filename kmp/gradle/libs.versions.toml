@@ -28,6 +28,8 @@ material-icons = "1.7.3"
 filekit = "0.12.0"
 exifinterface = "1.4.1"
 pdfbox = "3.0.5"
+firebase-bom = "33.7.0"
+google-services = "4.4.2"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
@@ -69,6 +71,8 @@ koin-android = { module = "io.insert-koin:koin-android", version.ref = "koin" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 okio-fakefilesystem = { module = "com.squareup.okio:okio-fakefilesystem", version.ref = "okio" }
 turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
+firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebase-bom" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 
 # build-logic
 android-gradlePlugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
@@ -88,7 +92,9 @@ composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "k
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 room = { id = "androidx.room", version.ref = "room" }
 wire = { id = "com.squareup.wire", version.ref = "wire" }
+googleServices = { id = "com.google.gms.google-services", version.ref = "google-services" }
 
 # convention plugins (build-logic)
 goim-kmp-library = { id = "goim.kmp.library" }
 goim-kmp-compose = { id = "goim.kmp.compose" }
+goim-kmp-publish = { id = "goim.kmp.publish" }

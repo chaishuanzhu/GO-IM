@@ -95,6 +95,17 @@
             "apps": []
         },
 
+        "push": {
+            "_comment": "自有客户端离线推送。密钥放 Secret goim-push：GOIM_FCM_CREDENTIALS（或 _FILE）、GOIM_APNS_P12（或 _FILE）、GOIM_APNS_P12_PASSWORD。测试环境可开；生产按需。",
+            "enabled": true,
+            "include_body": false,
+            "debounce_sec": 30,
+            "rate_per_min": 60,
+            "fcm_project_id": "",
+            "apns_topic": "com.goim.kmp",
+            "apns_production": false
+        },
+
         "recall_window_ms": 120000,
         "history_default_limit": 30,
         "search_default_limit": 20,
