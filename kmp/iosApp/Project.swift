@@ -23,6 +23,9 @@ let project = Project(
             infoPlist: .extendingDefault(
                 with: [
                     "CFBundleDisplayName": "GO-IM",
+                    "CFBundleShortVersionString": "$(MARKETING_VERSION)",
+                    "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+                    "CFBundleIconName": "AppIcon",
                     "UILaunchScreen": [:],
                     "CADisableMinimumFrameDurationOnPhone": true,
                     "NSMicrophoneUsageDescription": "发送语音消息需要使用麦克风",
@@ -34,6 +37,7 @@ let project = Project(
                 ]
             ),
             sources: ["Sources/**"],
+            resources: ["Resources/**"],
             scripts: [
                 .pre(
                     script: embedSharedFramework,
@@ -43,9 +47,13 @@ let project = Project(
             ],
             settings: .settings(
                 base: [
-                    "CODE_SIGN_ENTITLEMENTS": "iosApp/Sources/GOIMKMP.entitlements",
+                    "DEVELOPMENT_TEAM": "8PHCHYD8X3",
+                    "CODE_SIGN_ENTITLEMENTS": "GOIMKMP.entitlements",
                     "SWIFT_VERSION": "5.0",
                     "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
+                    "MARKETING_VERSION": "1.0.0",
+                    "CURRENT_PROJECT_VERSION": "1",
+                    "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
                     "FRAMEWORK_SEARCH_PATHS": "$(inherited) $(SRCROOT)/../app/shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)",
                     "OTHER_LDFLAGS": "$(inherited) -framework Shared",
                 ],
