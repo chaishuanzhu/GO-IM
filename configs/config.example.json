@@ -131,7 +131,7 @@
             "rate_per_min": 60,
             "fcm_project_id": "",
             "apns_topic": "",
-            "apns_production": false
+            "apns_production": true
         },
 
         "_tunables_comment": "运行时调优参数 —— 之前为硬编码，现改为可配置。删除后使用默认值。",

@@ -10,18 +10,37 @@ NS="${K8S_NS:-go-im-test}"
 k() { kubectl -n "$NS" "$@"; }
 
 export APNS_TOPIC="${APNS_TOPIC:-com.goim.kmp}"
-export APNS_PRODUCTION="${APNS_PRODUCTION:-false}"
+# TestFlight / App Store 包走生产 APNs；仅 Xcode 开发描述文件才用 sandbox
+export APNS_PRODUCTION="${APNS_PRODUCTION:-true}"
 
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 
+# 合并写入 goim-push：只更新提供的键，避免只传 FCM 时把 APNs p12 冲掉
 if [[ -n "${GOIM_APNS_P12:-}" || -n "${GOIM_APNS_P12_PASSWORD:-}" || -n "${GOIM_FCM_CREDENTIALS:-}" ]]; then
   args=()
+  # 先导出已有 secret 的键（没有则空）
+  if k get secret goim-push >/dev/null 2>&1; then
+    k get secret goim-push -o json >"$tmpdir/existing-push.json"
+    python3 - "$tmpdir" <<'PY'
+import base64, json, os, pathlib, sys
+td = pathlib.Path(sys.argv[1])
+d = json.load(open(td / "existing-push.json"))
+data = d.get("data") or {}
+for k, v in data.items():
+    (td / k).write_bytes(base64.b64decode(v))
+print("existing keys:", sorted(data))
+PY
+    [[ -f "$tmpdir/GOIM_APNS_P12" ]] && args+=(--from-file=GOIM_APNS_P12="$tmpdir/GOIM_APNS_P12")
+    [[ -f "$tmpdir/GOIM_APNS_P12_PASSWORD" ]] && args+=(--from-file=GOIM_APNS_P12_PASSWORD="$tmpdir/GOIM_APNS_P12_PASSWORD")
+    [[ -f "$tmpdir/GOIM_FCM_CREDENTIALS" ]] && args+=(--from-file=GOIM_FCM_CREDENTIALS="$tmpdir/GOIM_FCM_CREDENTIALS")
+  fi
   [[ -n "${GOIM_APNS_P12:-}" ]] && printf '%s' "$GOIM_APNS_P12" >"$tmpdir/apns.p12" && args+=(--from-file=GOIM_APNS_P12="$tmpdir/apns.p12")
   [[ -n "${GOIM_APNS_P12_PASSWORD:-}" ]] && args+=(--from-literal=GOIM_APNS_P12_PASSWORD="$GOIM_APNS_P12_PASSWORD")
   [[ -n "${GOIM_FCM_CREDENTIALS:-}" ]] && printf '%s' "$GOIM_FCM_CREDENTIALS" >"$tmpdir/fcm.json" && args+=(--from-file=GOIM_FCM_CREDENTIALS="$tmpdir/fcm.json")
+  # kubectl 同名 key 后者覆盖前者
   k create secret generic goim-push "${args[@]}" --dry-run=client -o yaml | k apply -f -
-  echo "goim-push secret applied"
+  echo "goim-push secret applied (merged)"
 else
   echo "WARN: no GOIM_APNS_P12 / GOIM_APNS_P12_PASSWORD / GOIM_FCM_CREDENTIALS; skip goim-push secret"
 fi

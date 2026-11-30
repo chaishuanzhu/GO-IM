@@ -91,14 +91,23 @@ func LoadAPNsCertificatePassword() string {
 // Provider 实现 Sender。
 func (s *APNsSender) Provider() string { return ProviderAPNs }
 
-func (s *APNsSender) host() string {
+func (s *APNsSender) primaryHost() string {
 	if s.cfg.Production {
 		return "https://api.push.apple.com"
 	}
 	return "https://api.sandbox.push.apple.com"
 }
 
+func (s *APNsSender) fallbackHost() string {
+	if s.cfg.Production {
+		return "https://api.sandbox.push.apple.com"
+	}
+	return "https://api.push.apple.com"
+}
+
 // Send 实现 Sender。
+// TestFlight / App Store 设备 token 只能打生产网关；Xcode 开发描述文件则是 sandbox。
+// 配置的 apns_production 为优先端点；若返回 BadDeviceToken 则自动试另一端（universal 证书两端都通）。
 func (s *APNsSender) Send(ctx context.Context, deviceToken string, n Notification) SendResult {
 	payload := map[string]any{
 		"aps": map[string]any{
@@ -113,7 +122,23 @@ func (s *APNsSender) Send(ctx context.Context, deviceToken string, n Notificatio
 		payload[k] = v
 	}
 	raw, _ := json.Marshal(payload)
-	url := fmt.Sprintf("%s/3/device/%s", s.host(), deviceToken)
+	res := s.post(ctx, s.primaryHost(), deviceToken, raw)
+	if res.Err == nil {
+		return res
+	}
+	if !strings.Contains(res.Err.Error(), "BadDeviceToken") {
+		return res
+	}
+	alt := s.post(ctx, s.fallbackHost(), deviceToken, raw)
+	if alt.Err == nil {
+		return alt
+	}
+	// 两端都 BadDeviceToken / Unregistered 才清 token
+	return alt
+}
+
+func (s *APNsSender) post(ctx context.Context, host, deviceToken string, raw []byte) SendResult {
+	url := fmt.Sprintf("%s/3/device/%s", host, deviceToken)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
 		return SendResult{Err: err}
