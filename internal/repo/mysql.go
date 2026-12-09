@@ -358,12 +358,21 @@ func (s *MySQLStore) migrateProfile() error {
 		{"ALTER TABLE users ADD COLUMN external_id VARCHAR(128) NULL", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD UNIQUE INDEX uk_external_id (external_id)", []uint16{errDupKeyName}},
 		{"ALTER TABLE users ADD COLUMN token_version BIGINT NOT NULL DEFAULT 0", []uint16{errDupFieldName}},
+		{"ALTER TABLE users ADD COLUMN app_id VARCHAR(64) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
+		{"ALTER TABLE users ADD INDEX idx_users_app_id (app_id)", []uint16{errDupKeyName}},
 		{"ALTER TABLE `groups` ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
 	}
 	for _, step := range steps {
 		if _, err := s.db.Exec(step.ddl); err != nil && !isMySQLError(err, step.skipped...) {
 			return fmt.Errorf("%s: %w", step.ddl, err)
 		}
+	}
+	// 补齐存量用户的 app_id：带 <app_id>:<ext> 前缀的按前缀归属，其余归属官方默认应用。
+	if _, err := s.db.Exec("UPDATE users SET app_id = SUBSTRING_INDEX(external_id, ':', 1) WHERE app_id = '' AND external_id IS NOT NULL AND external_id LIKE '%:%'"); err != nil {
+		return fmt.Errorf("backfill users.app_id from external_id: %w", err)
+	}
+	if _, err := s.db.Exec("UPDATE users SET app_id = 'app_goim_official' WHERE app_id = ''"); err != nil {
+		return fmt.Errorf("backfill default users.app_id: %w", err)
 	}
 	return nil
 }
@@ -432,9 +441,17 @@ func (s *MySQLStore) Create(ctx context.Context, u *User) error {
 	if role == "" {
 		role = "user"
 	}
+	appID := strings.TrimSpace(u.AppID)
+	if appID == "" {
+		if idx := strings.IndexByte(u.ExternalID, ':'); idx > 0 {
+			appID = u.ExternalID[:idx]
+		} else {
+			appID = "app_goim_official"
+		}
+	}
 	_, err := s.db.ExecContext(ctx,
-		"INSERT INTO users (uid, nickname, email, password_hash, role, must_change_password, created_at, external_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-		u.UID, u.Nickname, nullableEmail(u.Email), u.PasswordHash, role, u.MustChangePassword, u.CreatedAt, nullableString(u.ExternalID),
+		"INSERT INTO users (uid, nickname, email, password_hash, role, must_change_password, created_at, external_id, app_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		u.UID, u.Nickname, nullableEmail(u.Email), u.PasswordHash, role, u.MustChangePassword, u.CreatedAt, nullableString(u.ExternalID), appID,
 	)
 	if isDupKey(err, "uk_email") {
 		return ErrEmailTaken

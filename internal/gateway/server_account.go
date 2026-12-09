@@ -189,6 +189,7 @@ func (s *Server) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		Email:        email,
 		PasswordHash: string(hash),
 		Role:         "user",
+		AppID:        appID,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}

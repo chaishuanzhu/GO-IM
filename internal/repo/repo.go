@@ -35,6 +35,8 @@ type User struct {
 	UpdatedAt          int64 `json:"updated_at"` // 资料最后修改时间（毫秒），0 = 未修改过
 	// ExternalID 是接入方业务系统里的用户 ID（服务端 API 导入的用户），空 = IM 自有账号。
 	ExternalID string `json:"external_id,omitempty"`
+	// AppID 标识用户所属应用（如 app_goim_official、paircast）。
+	AppID string `json:"app_id,omitempty"`
 	// TokenVersion 随吊销递增；JWT 中的版本低于它即失效。
 	TokenVersion int64 `json:"-"`
 }

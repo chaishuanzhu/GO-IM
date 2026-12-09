@@ -1025,22 +1025,11 @@ func (g *GatewayUserAdapter) listFromDB(ctx context.Context, appID, query string
 	if offset < 0 {
 		offset = 0
 	}
-	defaultApp := strings.TrimSpace(g.DefaultAppID)
-	if defaultApp == "" {
-		defaultApp = "app_goim_official"
-	}
-
 	var conds []string
 	var args []any
 	prefix := appID + ":"
-	if appID == defaultApp {
-		// 官方默认应用包含直接注册的普通用户（external_id 为空）以及归属该应用的外部用户
-		conds = append(conds, "(external_id IS NULL OR external_id = '' OR external_id LIKE ?)")
-		args = append(args, prefix+"%")
-	} else {
-		conds = append(conds, "external_id LIKE ?")
-		args = append(args, prefix+"%")
-	}
+	conds = append(conds, "app_id = ?")
+	args = append(args, appID)
 	if q := strings.TrimSpace(query); q != "" {
 		like := "%" + q + "%"
 		conds = append(conds, "(uid LIKE ? OR nickname LIKE ? OR COALESCE(email, '') LIKE ? OR COALESCE(external_id, '') LIKE ?)")
