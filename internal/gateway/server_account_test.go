@@ -74,11 +74,19 @@ func (f *fakeUserStore) GetByUID(_ context.Context, uid string) (*repo.User, err
 	return nil, nil
 }
 
-func (f *fakeUserStore) GetByEmail(_ context.Context, email string) (*repo.User, error) {
+func (f *fakeUserStore) GetByEmail(ctx context.Context, email string) (*repo.User, error) {
+	return f.GetByEmailInApp(ctx, repo.DefaultAppID, email)
+}
+
+func (f *fakeUserStore) GetByEmailInApp(_ context.Context, appID, email string) (*repo.User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, u := range f.users {
-		if u.Email == strings.ToLower(email) {
+		uApp := u.AppID
+		if uApp == "" {
+			uApp = repo.DefaultAppID
+		}
+		if u.Email == strings.ToLower(email) && (appID == "" || uApp == appID) {
 			cp := *u
 			return &cp, nil
 		}

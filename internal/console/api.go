@@ -1027,18 +1027,17 @@ func (g *GatewayUserAdapter) listFromDB(ctx context.Context, appID, query string
 	}
 	var conds []string
 	var args []any
-	prefix := appID + ":"
-	conds = append(conds, "app_id = ?")
+	conds = append(conds, "u.app_id = ?")
 	args = append(args, appID)
 	if q := strings.TrimSpace(query); q != "" {
 		like := "%" + q + "%"
-		conds = append(conds, "(uid LIKE ? OR nickname LIKE ? OR COALESCE(email, '') LIKE ? OR COALESCE(external_id, '') LIKE ?)")
+		conds = append(conds, "(u.uid LIKE ? OR u.nickname LIKE ? OR COALESCE(c.email, '') LIKE ? OR COALESCE(u.external_id, '') LIKE ?)")
 		args = append(args, like, like, like, like)
 	}
 	where := " WHERE " + strings.Join(conds, " AND ")
 
 	var total int
-	if err := g.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM users"+where, args...).Scan(&total); err != nil {
+	if err := g.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM users u LEFT JOIN user_credentials c ON u.uid = c.uid"+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	if total == 0 {
@@ -1047,8 +1046,8 @@ func (g *GatewayUserAdapter) listFromDB(ctx context.Context, appID, query string
 
 	qArgs := append(append([]any{}, args...), limit, offset)
 	rows, err := g.DB.QueryContext(ctx,
-		"SELECT uid, nickname, COALESCE(email, ''), COALESCE(external_id, ''), is_disabled, token_version, created_at FROM users"+
-			where+" ORDER BY created_at DESC LIMIT ? OFFSET ?", qArgs...)
+		"SELECT u.uid, u.nickname, COALESCE(c.email, ''), COALESCE(u.external_id, ''), u.is_disabled, u.token_version, u.created_at FROM users u LEFT JOIN user_credentials c ON u.uid = c.uid"+
+			where+" ORDER BY u.created_at DESC LIMIT ? OFFSET ?", qArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1064,9 +1063,7 @@ func (g *GatewayUserAdapter) listFromDB(ctx context.Context, appID, query string
 		}
 		u.AppID = appID
 		u.Disabled = disabled != 0
-		if strings.HasPrefix(extID, prefix) {
-			u.ExternalID = strings.TrimPrefix(extID, prefix)
-		} else if extID != "" {
+		if extID != "" {
 			u.ExternalID = extID
 		} else if email != "" {
 			u.ExternalID = email
@@ -1086,7 +1083,7 @@ func (g *GatewayUserAdapter) ImportAppUser(ctx context.Context, appID, externalI
 	if nickname == "" {
 		nickname = externalID
 	}
-	u, _, err := g.Users.UpsertExternalUser(ctx, appID+":"+externalID, &nickname, nil)
+	u, _, err := g.Users.UpsertExternalUser(ctx, appID, externalID, &nickname, nil)
 	if err != nil {
 		return nil, err
 	}

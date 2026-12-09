@@ -126,13 +126,13 @@ type AppStore struct{ db *sql.DB }
 // NewAppStore 建表（若不存在）。
 func NewAppStore(db *sql.DB) (*AppStore, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS apps (
-		app_id         VARCHAR(64)  NOT NULL PRIMARY KEY,
-		secret_hash    CHAR(64)     NOT NULL,
-		webhook_url    VARCHAR(512) NOT NULL DEFAULT '',
-		webhook_secret_hash CHAR(64) NOT NULL DEFAULT '',
-		status         TINYINT      NOT NULL DEFAULT 1,
-		created_at     BIGINT       NOT NULL,
-		updated_at     BIGINT       NOT NULL
+		app_id              VARCHAR(64)  NOT NULL PRIMARY KEY,
+		secret_hash         CHAR(64)     NOT NULL DEFAULT '',
+		webhook_url         VARCHAR(512) NOT NULL DEFAULT '',
+		webhook_secret_hash CHAR(64)     NOT NULL DEFAULT '',
+		status              TINYINT      NOT NULL DEFAULT 1,
+		created_at          BIGINT       NOT NULL DEFAULT 0,
+		updated_at          BIGINT       NOT NULL DEFAULT 0
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
 	if err != nil {
 		return nil, fmt.Errorf("create apps table: %w", err)

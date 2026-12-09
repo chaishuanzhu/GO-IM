@@ -72,8 +72,12 @@ func (s *Server) HandleEmailCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	appID := strings.TrimSpace(r.Header.Get("X-App-Id"))
+	if appID == "" {
+		appID = repo.DefaultAppID
+	}
 	ctx := r.Context()
-	existing, err := s.userStore.GetByEmail(ctx, email)
+	existing, err := s.userStore.GetByEmailInApp(ctx, appID, email)
 	if err != nil {
 		log.Printf("[server] email-code lookup: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -294,7 +298,7 @@ func (s *Server) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "user store not available", http.StatusServiceUnavailable)
 		return
 	}
-	u, err := s.lookupAccount(r.Context(), account)
+	u, err := s.lookupAccount(r.Context(), appID, account)
 	if err != nil {
 		log.Printf("[server] login lookup %q: %v", account, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -318,7 +322,7 @@ func (s *Server) HandleLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) devLogin(w http.ResponseWriter, r *http.Request, uid, appID string) {
 	u := &repo.User{UID: uid, Role: "user"}
 	if s.userStore != nil {
-		if found, err := s.lookupAccount(r.Context(), uid); err == nil && found != nil {
+		if found, err := s.lookupAccount(r.Context(), appID, uid); err == nil && found != nil {
 			u = found
 		}
 	}
@@ -337,15 +341,26 @@ func (s *Server) devLogin(w http.ResponseWriter, r *http.Request, uid, appID str
 	s.writeLoginResponseForApp(w, u, appID)
 }
 
-func (s *Server) lookupAccount(ctx context.Context, account string) (*repo.User, error) {
+func (s *Server) lookupAccount(ctx context.Context, appID, account string) (*repo.User, error) {
 	if strings.Contains(account, "@") {
 		email, ok := normalizeEmail(account)
 		if !ok {
 			return nil, nil
 		}
-		return s.userStore.GetByEmail(ctx, email)
+		if appID == "" {
+			appID = repo.DefaultAppID
+		}
+		return s.userStore.GetByEmailInApp(ctx, appID, email)
 	}
-	return s.userStore.GetByUID(ctx, account)
+	u, err := s.userStore.GetByUID(ctx, account)
+	if err != nil || u == nil {
+		return u, err
+	}
+	// 开启多应用鉴权且显式传入 appID 时，防止跨应用借用别的应用的 UID 登录。
+	if appID != "" && u.AppID != "" && u.AppID != appID {
+		return nil, nil
+	}
+	return u, nil
 }
 
 // writeLoginResponse 签发 JWT 并返回登录结果；username 字段为旧客户端保留。
@@ -410,7 +425,11 @@ func (s *Server) HandlePasswordReset(w http.ResponseWriter, r *http.Request) {
 		writeCodeError(w, err)
 		return
 	}
-	u, err := s.userStore.GetByEmail(ctx, email)
+	appID := strings.TrimSpace(r.Header.Get("X-App-Id"))
+	if appID == "" {
+		appID = repo.DefaultAppID
+	}
+	u, err := s.userStore.GetByEmailInApp(ctx, appID, email)
 	if err != nil || u == nil {
 		if err != nil {
 			log.Printf("[server] password reset lookup: %v", err)

@@ -14,14 +14,14 @@ func TestMySQLExternalUserUpsertAndRevoke(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	u, created, err := s.UpsertExternalUser(ctx, ext, nil, nil)
-	if err != nil || !created || u.ExternalID != ext || u.Nickname != ext {
+	u, created, err := s.UpsertExternalUser(ctx, "test_app", ext, nil, nil)
+	if err != nil || !created || u.ExternalID != ext || u.Nickname != ext || u.AppID != "test_app" {
 		t.Fatalf("create: %+v created=%v err=%v", u, created, err)
 	}
 	defer s.DeleteUser(ctx, u.UID)
 
 	name := "Alice"
-	again, created, err := s.UpsertExternalUser(ctx, ext, &name, nil)
+	again, created, err := s.UpsertExternalUser(ctx, "test_app", ext, &name, nil)
 	if err != nil || created || again.UID != u.UID || again.Nickname != "Alice" {
 		t.Fatalf("update: %+v created=%v err=%v", again, created, err)
 	}

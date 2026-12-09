@@ -40,11 +40,11 @@ func (f *fakeUsers) GetByUID(_ context.Context, uid string) (*repo.User, error) 
 	return nil, nil
 }
 
-func (f *fakeUsers) GetByExternalID(_ context.Context, ext string) (*repo.User, error) {
+func (f *fakeUsers) GetByExternalID(_ context.Context, appID, ext string) (*repo.User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, u := range f.byUID {
-		if u.ExternalID == ext {
+		if u.ExternalID == ext && (appID == "" || u.AppID == appID) {
 			cp := *u
 			return &cp, nil
 		}
@@ -52,14 +52,14 @@ func (f *fakeUsers) GetByExternalID(_ context.Context, ext string) (*repo.User, 
 	return nil, nil
 }
 
-func (f *fakeUsers) UpsertExternalUser(ctx context.Context, ext string, nickname *string, avatar *int64) (*repo.User, bool, error) {
-	u, _ := f.GetByExternalID(ctx, ext)
+func (f *fakeUsers) UpsertExternalUser(ctx context.Context, appID, ext string, nickname *string, avatar *int64) (*repo.User, bool, error) {
+	u, _ := f.GetByExternalID(ctx, appID, ext)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	created := u == nil
 	if created {
 		f.nextID++
-		u = &repo.User{UID: strconv.Itoa(100000 + f.nextID), ExternalID: ext, Nickname: ext}
+		u = &repo.User{UID: strconv.Itoa(100000 + f.nextID), AppID: appID, ExternalID: ext, Nickname: ext}
 	} else {
 		u = f.byUID[u.UID]
 	}

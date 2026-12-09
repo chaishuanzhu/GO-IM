@@ -60,9 +60,19 @@ func (s *MySQLGroupStore) CreateGroupOfKind(ctx context.Context, name, ownerUID 
 	}
 	defer tx.Rollback()
 
+	appID := DefaultAppID
+	if strings.HasPrefix(ownerUID, "sys:") && len(ownerUID) > 4 {
+		appID = ownerUID[4:]
+	} else {
+		var ownerApp string
+		if qErr := tx.QueryRowContext(ctx, "SELECT app_id FROM users WHERE uid = ?", ownerUID).Scan(&ownerApp); qErr == nil && ownerApp != "" {
+			appID = ownerApp
+		}
+	}
+
 	_, err = tx.ExecContext(ctx,
-		"INSERT INTO `groups` (id, name, owner_uid, kind, created_at) VALUES (?, ?, ?, ?, ?)",
-		id, name, ownerUID, kind, now,
+		"INSERT INTO `groups` (id, name, owner_uid, kind, app_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+		id, name, ownerUID, kind, appID, now,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("insert group: %w", err)

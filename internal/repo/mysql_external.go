@@ -10,9 +10,20 @@ import (
 
 var _ ExternalUserStore = (*MySQLStore)(nil)
 
-// GetByExternalID 按接入方用户 ID 查询，未找到返回 (nil, nil)。
-func (s *MySQLStore) GetByExternalID(ctx context.Context, externalID string) (*User, error) {
-	u, err := scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE external_id = ?", externalID))
+// DefaultAppID 是默认官方应用 ID（未显式指定 app_id 时的兜底值）。
+const DefaultAppID = "app_goim_official"
+
+func normalizeAppID(appID string) string {
+	if appID == "" || appID == "app_default" {
+		return DefaultAppID
+	}
+	return appID
+}
+
+// GetByExternalID 按 (appID, externalID) 查询，未找到返回 (nil, nil)。
+func (s *MySQLStore) GetByExternalID(ctx context.Context, appID, externalID string) (*User, error) {
+	appID = normalizeAppID(appID)
+	u, err := scanUser(s.db.QueryRowContext(ctx, userSelectFrom+" WHERE u.app_id = ? AND u.external_id = ?", appID, externalID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -22,10 +33,11 @@ func (s *MySQLStore) GetByExternalID(ctx context.Context, externalID string) (*U
 	return u, nil
 }
 
-// UpsertExternalUser 按 externalID 创建或更新用户。新用户分配自增 UID，没有密码（只能经服务端 API 签发令牌登录），
-// 昵称为空时使用 externalID。并发导入同一 externalID 时以先插入者为准。
-func (s *MySQLStore) UpsertExternalUser(ctx context.Context, externalID string, nickname *string, avatarFileID *int64) (*User, bool, error) {
-	u, err := s.GetByExternalID(ctx, externalID)
+// UpsertExternalUser 按 (appID, externalID) 创建或更新用户。新用户分配自增 UID，没有本地凭据（不写 user_credentials），
+// 昵称为空时使用 externalID。并发导入同一 (appID, externalID) 时以先插入者为准。
+func (s *MySQLStore) UpsertExternalUser(ctx context.Context, appID, externalID string, nickname *string, avatarFileID *int64) (*User, bool, error) {
+	appID = normalizeAppID(appID)
+	u, err := s.GetByExternalID(ctx, appID, externalID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -34,10 +46,10 @@ func (s *MySQLStore) UpsertExternalUser(ctx context.Context, externalID string, 
 		if nickname != nil && *nickname != "" {
 			name = *nickname
 		}
-		nu := &User{Nickname: name, ExternalID: externalID, CreatedAt: time.Now().UnixMilli()}
+		nu := &User{AppID: appID, Nickname: name, ExternalID: externalID, CreatedAt: time.Now().UnixMilli()}
 		err := s.CreateWithAutoUID(ctx, nu)
 		if errors.Is(err, ErrExternalIDTaken) {
-			if u, err = s.GetByExternalID(ctx, externalID); err != nil || u == nil {
+			if u, err = s.GetByExternalID(ctx, appID, externalID); err != nil || u == nil {
 				return nil, false, fmt.Errorf("upsert external user: %w", err)
 			}
 		} else if err != nil {

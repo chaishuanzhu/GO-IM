@@ -116,8 +116,6 @@ func (s *MySQLStore) migrate() error {
 		`ALTER TABLE apps ADD COLUMN webhook_events VARCHAR(512) NOT NULL DEFAULT ''`,
 		`ALTER TABLE apps ADD COLUMN before_send_url VARCHAR(512) NOT NULL DEFAULT ''`,
 		`ALTER TABLE apps ADD INDEX idx_apps_owner (owner_id)`,
-		`ALTER TABLE users ADD COLUMN app_id VARCHAR(64) NOT NULL DEFAULT 'app_default'`,
-		`ALTER TABLE users ADD INDEX idx_users_app_created (app_id, created_at)`,
 	}
 	for _, q := range alters {
 		if _, err := s.db.Exec(q); err != nil && !isDuplicateColumnOrKey(err) {

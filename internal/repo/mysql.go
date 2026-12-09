@@ -8,6 +8,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -25,7 +26,27 @@ var (
 
 // MySQLStore 基于 MySQL 实现 UserStore 与 MessageStore。
 type MySQLStore struct {
-	db *sql.DB
+	db          *sql.DB
+	uidAppCache sync.Map // uid -> app_id 轻量只读缓存（用户所属应用不可变）
+}
+
+func (s *MySQLStore) resolveUserAppID(ctx context.Context, uid string) string {
+	if uid == "" {
+		return DefaultAppID
+	}
+	if strings.HasPrefix(uid, "sys:") && len(uid) > 4 {
+		return uid[4:]
+	}
+	if v, ok := s.uidAppCache.Load(uid); ok {
+		return v.(string)
+	}
+	var appID string
+	if err := s.db.QueryRowContext(ctx, "SELECT app_id FROM users WHERE uid = ?", uid).Scan(&appID); err == nil && appID != "" {
+		appID = normalizeAppID(appID)
+		s.uidAppCache.Store(uid, appID)
+		return appID
+	}
+	return DefaultAppID
 }
 
 // MySQLPoolConfig 控制 database/sql 连接池。
@@ -146,8 +167,23 @@ func (s *MySQLStore) migrate() error {
 	CREATE TABLE IF NOT EXISTS users (
 		uid           VARCHAR(64)  PRIMARY KEY,
 		nickname      VARCHAR(128) NOT NULL,
-		password_hash VARCHAR(256) NOT NULL,
+		password_hash VARCHAR(256) NOT NULL DEFAULT '',
 		created_at    BIGINT       NOT NULL
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
+
+	// 本地登录凭据表（与 users 解耦）：仅自有邮箱/密码登录体系使用，(app_id, email) 联合唯一。
+	userCredsTable := `
+	CREATE TABLE IF NOT EXISTS user_credentials (
+		uid                  VARCHAR(64)  NOT NULL PRIMARY KEY,
+		app_id               VARCHAR(64)  NOT NULL,
+		email                VARCHAR(255) NULL,
+		password_hash        VARCHAR(256) NOT NULL DEFAULT '',
+		role                 VARCHAR(16)  NOT NULL DEFAULT 'user',
+		must_change_password TINYINT      NOT NULL DEFAULT 0,
+		created_at           BIGINT       NOT NULL,
+		updated_at           BIGINT       NOT NULL DEFAULT 0,
+		UNIQUE KEY uk_cred_app_email (app_id, email),
+		INDEX idx_cred_app (app_id)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
 
 	// 自增 UID 发号器：每次注册插入一行取自增值作为 UID，起始 100000。
@@ -279,7 +315,7 @@ func (s *MySQLStore) migrate() error {
 			INDEX idx_push_uid (uid)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
 
-	for _, ddl := range []string{userTable, uidSeqTable, msgTable, groupTable, groupMembersTable, unreadTable, friendsTable, friendRequestsTable, friendRemarksTable, filesTable, fileRefsTable, settingsTable, pushTokensTable} {
+	for _, ddl := range []string{userTable, userCredsTable, uidSeqTable, msgTable, groupTable, groupMembersTable, unreadTable, friendsTable, friendRequestsTable, friendRemarksTable, filesTable, fileRefsTable, settingsTable, pushTokensTable} {
 		if _, err := s.db.Exec(ddl); err != nil {
 			return fmt.Errorf("exec ddl: %w", err)
 		}
@@ -349,30 +385,60 @@ func (s *MySQLStore) migrateProfile() error {
 		{"ALTER TABLE users ADD COLUMN email VARCHAR(255) NULL", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD COLUMN avatar_file_id BIGINT NOT NULL DEFAULT 0", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD COLUMN updated_at BIGINT NOT NULL DEFAULT 0", []uint16{errDupFieldName}},
-		{"ALTER TABLE users ADD UNIQUE INDEX uk_email (email)", []uint16{errDupKeyName}},
 		{"ALTER TABLE users ADD INDEX idx_nickname (nickname)", []uint16{errDupKeyName}},
 		{"ALTER TABLE files ADD COLUMN is_avatar TINYINT NOT NULL DEFAULT 0", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD COLUMN must_change_password TINYINT NOT NULL DEFAULT 0", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD COLUMN signature VARCHAR(255) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
 		{"ALTER TABLE group_members ADD COLUMN alias VARCHAR(128) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD COLUMN external_id VARCHAR(128) NULL", []uint16{errDupFieldName}},
-		{"ALTER TABLE users ADD UNIQUE INDEX uk_external_id (external_id)", []uint16{errDupKeyName}},
 		{"ALTER TABLE users ADD COLUMN token_version BIGINT NOT NULL DEFAULT 0", []uint16{errDupFieldName}},
-		{"ALTER TABLE users ADD COLUMN app_id VARCHAR(64) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
-		{"ALTER TABLE users ADD INDEX idx_users_app_id (app_id)", []uint16{errDupKeyName}},
+		{"ALTER TABLE users ADD COLUMN app_id VARCHAR(64) NOT NULL DEFAULT 'app_goim_official'", []uint16{errDupFieldName}},
+		{"ALTER TABLE users MODIFY COLUMN password_hash VARCHAR(256) NOT NULL DEFAULT ''", nil},
+		{"ALTER TABLE users ADD INDEX idx_users_app_created (app_id, created_at)", []uint16{errDupKeyName}},
+		// P1 业务表多应用租户列
 		{"ALTER TABLE `groups` ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
+		{"ALTER TABLE `groups` ADD COLUMN app_id VARCHAR(64) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
+		{"ALTER TABLE `groups` ADD INDEX idx_groups_app_created (app_id, created_at)", []uint16{errDupKeyName}},
+		{"ALTER TABLE messages ADD COLUMN app_id VARCHAR(64) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
+		{"ALTER TABLE messages ADD INDEX idx_messages_app_ts (app_id, timestamp)", []uint16{errDupKeyName}},
+		{"ALTER TABLE files ADD COLUMN app_id VARCHAR(64) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
+		{"ALTER TABLE files ADD INDEX idx_files_app_created (app_id, created_at)", []uint16{errDupKeyName}},
+		// 清理旧的全局唯一索引，换为多应用联合唯一索引 (app_id, external_id)
+		{"ALTER TABLE users DROP INDEX uk_email", []uint16{errCantDropKey}},
+		{"ALTER TABLE users DROP INDEX uk_external_id", []uint16{errCantDropKey}},
+		{"ALTER TABLE users ADD UNIQUE INDEX uk_app_external_id (app_id, external_id)", []uint16{errDupKeyName}},
 	}
 	for _, step := range steps {
 		if _, err := s.db.Exec(step.ddl); err != nil && !isMySQLError(err, step.skipped...) {
 			return fmt.Errorf("%s: %w", step.ddl, err)
 		}
 	}
-	// 补齐存量用户的 app_id：带 <app_id>:<ext> 前缀的按前缀归属，其余（含早期 app_default）归属官方默认应用。
+	// 1. 补齐存量用户的 app_id（带 <app_id>:<ext> 前缀的按前缀归属并剥离前缀，其余归属官方默认应用）。
 	if _, err := s.db.Exec("UPDATE users SET app_id = SUBSTRING_INDEX(external_id, ':', 1) WHERE (app_id = '' OR app_id = 'app_default') AND external_id IS NOT NULL AND external_id LIKE '%:%'"); err != nil {
 		return fmt.Errorf("backfill users.app_id from external_id: %w", err)
 	}
 	if _, err := s.db.Exec("UPDATE users SET app_id = 'app_goim_official' WHERE app_id = '' OR app_id = 'app_default'"); err != nil {
 		return fmt.Errorf("backfill default users.app_id: %w", err)
+	}
+	// 2. 将存量 users 表中的本地登录凭据幂等迁移至 user_credentials（不覆盖已存在的凭据行）。
+	if _, err := s.db.Exec(`INSERT IGNORE INTO user_credentials (uid, app_id, email, password_hash, role, must_change_password, created_at, updated_at)
+		SELECT uid, app_id, email, password_hash, role, must_change_password, created_at, updated_at
+		FROM users
+		WHERE (email IS NOT NULL AND email <> '') OR password_hash <> '' OR role <> 'user'`); err != nil {
+		return fmt.Errorf("migrate user_credentials: %w", err)
+	}
+	// 3. 回填 groups / messages / files 存量记录的 app_id。
+	if _, err := s.db.Exec("UPDATE `groups` SET app_id = SUBSTRING(owner_uid, 5) WHERE app_id = '' AND owner_uid LIKE 'sys:%'"); err != nil {
+		return fmt.Errorf("backfill sys groups.app_id: %w", err)
+	}
+	if _, err := s.db.Exec("UPDATE `groups` g LEFT JOIN users u ON g.owner_uid = u.uid SET g.app_id = COALESCE(NULLIF(u.app_id, ''), 'app_goim_official') WHERE g.app_id = ''"); err != nil {
+		return fmt.Errorf("backfill groups.app_id: %w", err)
+	}
+	if _, err := s.db.Exec("UPDATE files f LEFT JOIN users u ON f.owner_uid = u.uid SET f.app_id = COALESCE(NULLIF(u.app_id, ''), 'app_goim_official') WHERE f.app_id = ''"); err != nil {
+		return fmt.Errorf("backfill files.app_id: %w", err)
+	}
+	if _, err := s.db.Exec("UPDATE messages m LEFT JOIN users u ON m.from_uid = u.uid SET m.app_id = COALESCE(NULLIF(u.app_id, ''), 'app_goim_official') WHERE m.app_id = ''"); err != nil {
+		return fmt.Errorf("backfill messages.app_id: %w", err)
 	}
 	return nil
 }
@@ -382,6 +448,7 @@ const (
 	errDupKeyName   = 1061
 	errDupEntry     = 1062
 	errBadField     = 1054
+	errCantDropKey  = 1091
 	errNoSuchTable  = 1146
 )
 
@@ -406,7 +473,7 @@ func isDupKey(err error, key string) bool {
 
 // ---------- UserStore 实现 ----------
 
-const userColumns = "uid, nickname, COALESCE(email, ''), avatar_file_id, signature, password_hash, role, is_disabled, must_change_password, created_at, updated_at, COALESCE(external_id, ''), token_version"
+const userSelectFrom = "SELECT u.uid, u.nickname, COALESCE(c.email, ''), u.avatar_file_id, u.signature, COALESCE(c.password_hash, ''), COALESCE(c.role, 'user'), u.is_disabled, COALESCE(c.must_change_password, 0), u.created_at, u.updated_at, COALESCE(u.external_id, ''), u.app_id, u.token_version FROM users u LEFT JOIN user_credentials c ON u.uid = c.uid"
 
 type rowScanner interface {
 	Scan(dest ...interface{}) error
@@ -415,7 +482,7 @@ type rowScanner interface {
 func scanUser(row rowScanner) (*User, error) {
 	u := &User{}
 	err := row.Scan(&u.UID, &u.Nickname, &u.Email, &u.AvatarFileID, &u.Signature, &u.PasswordHash, &u.Role, &u.IsDisabled,
-		&u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.ExternalID, &u.TokenVersion)
+		&u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.ExternalID, &u.AppID, &u.TokenVersion)
 	return u, err
 }
 
@@ -435,34 +502,45 @@ func nullableEmail(email string) interface{} {
 	return strings.ToLower(email)
 }
 
-// Create 插入一个新用户。如果 UID 已存在则返回错误。Role 为空时按 "user"。
+// Create 插入一个新用户：基础 IM 资料写 users，有邮箱/密码/管理员角色时同步写 user_credentials。
 func (s *MySQLStore) Create(ctx context.Context, u *User) error {
 	role := u.Role
 	if role == "" {
 		role = "user"
 	}
-	appID := strings.TrimSpace(u.AppID)
-	if appID == "" {
-		if idx := strings.IndexByte(u.ExternalID, ':'); idx > 0 {
-			appID = u.ExternalID[:idx]
-		} else {
-			appID = "app_goim_official"
-		}
+	appID := normalizeAppID(strings.TrimSpace(u.AppID))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin create user: %w", err)
 	}
-	_, err := s.db.ExecContext(ctx,
-		"INSERT INTO users (uid, nickname, email, password_hash, role, must_change_password, created_at, external_id, app_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		u.UID, u.Nickname, nullableEmail(u.Email), u.PasswordHash, role, u.MustChangePassword, u.CreatedAt, nullableString(u.ExternalID), appID,
+	defer tx.Rollback()
+
+	_, err = tx.ExecContext(ctx,
+		"INSERT INTO users (uid, app_id, nickname, created_at, updated_at, external_id) VALUES (?, ?, ?, ?, ?, ?)",
+		u.UID, appID, u.Nickname, u.CreatedAt, u.UpdatedAt, nullableString(u.ExternalID),
 	)
-	if isDupKey(err, "uk_email") {
-		return ErrEmailTaken
-	}
-	if isDupKey(err, "uk_external_id") {
+	if isDupKey(err, "uk_app_external_id") || isDupKey(err, "uk_external_id") {
 		return ErrExternalIDTaken
 	}
 	if err != nil {
 		return fmt.Errorf("insert user: %w", err)
 	}
-	return nil
+
+	needCred := u.Email != "" || u.PasswordHash != "" || role != "user" || u.MustChangePassword
+	if needCred {
+		_, err = tx.ExecContext(ctx,
+			"INSERT INTO user_credentials (uid, app_id, email, password_hash, role, must_change_password, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			u.UID, appID, nullableEmail(u.Email), u.PasswordHash, role, u.MustChangePassword, u.CreatedAt, u.UpdatedAt,
+		)
+		if isDupKey(err, "uk_cred_app_email") || isDupKey(err, "uk_email") {
+			return ErrEmailTaken
+		}
+		if err != nil {
+			return fmt.Errorf("insert user credentials: %w", err)
+		}
+	}
+	u.AppID = appID
+	return tx.Commit()
 }
 
 // CreateWithAutoUID 从 uid_seq 取号作为 UID；号码已被早期自定义 UID 占用时取下一个。
@@ -493,23 +571,28 @@ func (s *MySQLStore) CreateWithAutoUID(ctx context.Context, u *User) error {
 // UpdatePassword 更新用户的密码哈希，并清除「须改密码」标记。
 // 如果 UID 不存在则返回错误。
 func (s *MySQLStore) UpdatePassword(ctx context.Context, uid, newPasswordHash string) error {
-	result, err := s.db.ExecContext(ctx,
-		"UPDATE users SET password_hash = ?, must_change_password = 0 WHERE uid = ?",
-		newPasswordHash, uid,
+	var appID string
+	if err := s.db.QueryRowContext(ctx, "SELECT app_id FROM users WHERE uid = ?", uid).Scan(&appID); err == sql.ErrNoRows {
+		return fmt.Errorf("user %s not found", uid)
+	} else if err != nil {
+		return fmt.Errorf("lookup user for password: %w", err)
+	}
+	now := time.Now().UnixMilli()
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO user_credentials (uid, app_id, password_hash, must_change_password, created_at, updated_at)
+		 VALUES (?, ?, ?, 0, ?, ?)
+		 ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), must_change_password = 0, updated_at = VALUES(updated_at)`,
+		uid, normalizeAppID(appID), newPasswordHash, now, now,
 	)
 	if err != nil {
 		return fmt.Errorf("update password: %w", err)
-	}
-	n, _ := result.RowsAffected()
-	if n == 0 {
-		return fmt.Errorf("user %s not found", uid)
 	}
 	return nil
 }
 
 // GetByUID 按 UID 获取用户。未找到时返回 nil。
 func (s *MySQLStore) GetByUID(ctx context.Context, uid string) (*User, error) {
-	u, err := scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE uid = ?", uid))
+	u, err := scanUser(s.db.QueryRowContext(ctx, userSelectFrom+" WHERE u.uid = ?", uid))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -519,12 +602,17 @@ func (s *MySQLStore) GetByUID(ctx context.Context, uid string) (*User, error) {
 	return u, nil
 }
 
-// GetByEmail 按邮箱获取用户。未找到时返回 nil。
+// GetByEmail 按邮箱获取默认应用下的用户。未找到时返回 nil。
 func (s *MySQLStore) GetByEmail(ctx context.Context, email string) (*User, error) {
+	return s.GetByEmailInApp(ctx, DefaultAppID, email)
+}
+
+// GetByEmailInApp 按 (appID, email) 获取指定应用下的本地账号。未找到时返回 nil。
+func (s *MySQLStore) GetByEmailInApp(ctx context.Context, appID, email string) (*User, error) {
 	if email == "" {
 		return nil, nil
 	}
-	u, err := scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE email = ?", strings.ToLower(email)))
+	u, err := scanUser(s.db.QueryRowContext(ctx, userSelectFrom+" WHERE c.app_id = ? AND c.email = ?", normalizeAppID(appID), strings.ToLower(email)))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -544,7 +632,7 @@ func (s *MySQLStore) GetUsers(ctx context.Context, uids []string) ([]*User, erro
 		args[i] = uid
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(uids)), ",")
-	rows, err := s.db.QueryContext(ctx, "SELECT "+userColumns+" FROM users WHERE uid IN ("+placeholders+")", args...)
+	rows, err := s.db.QueryContext(ctx, userSelectFrom+" WHERE u.uid IN ("+placeholders+")", args...)
 	if err != nil {
 		return nil, fmt.Errorf("select users: %w", err)
 	}
@@ -588,17 +676,29 @@ func (s *MySQLStore) UpdateProfile(ctx context.Context, uid string, nickname, si
 	return s.requireAffected(ctx, res, uid)
 }
 
-// SetEmail 绑定或更换邮箱。
+// SetEmail 绑定或更换邮箱（写入 user_credentials，按 (app_id, email) 联合唯一）。
 func (s *MySQLStore) SetEmail(ctx context.Context, uid, email string) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE users SET email = ?, updated_at = ? WHERE uid = ?",
-		nullableEmail(email), time.Now().UnixMilli(), uid)
-	if isDupKey(err, "uk_email") {
+	var appID string
+	if err := s.db.QueryRowContext(ctx, "SELECT app_id FROM users WHERE uid = ?", uid).Scan(&appID); err == sql.ErrNoRows {
+		return ErrUserNotFound
+	} else if err != nil {
+		return fmt.Errorf("lookup user for email: %w", err)
+	}
+	now := time.Now().UnixMilli()
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO user_credentials (uid, app_id, email, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON DUPLICATE KEY UPDATE email = VALUES(email), updated_at = VALUES(updated_at)`,
+		uid, normalizeAppID(appID), nullableEmail(email), now, now,
+	)
+	if isDupKey(err, "uk_cred_app_email") || isDupKey(err, "uk_email") {
 		return ErrEmailTaken
 	}
 	if err != nil {
 		return fmt.Errorf("set email: %w", err)
 	}
-	return s.requireAffected(ctx, res, uid)
+	_, _ = s.db.ExecContext(ctx, "UPDATE users SET updated_at = ? WHERE uid = ?", now, uid)
+	return nil
 }
 
 // requireAffected 在 UPDATE 未命中任何行时区分「用户不存在」与「值未变化」。
@@ -628,9 +728,9 @@ func (s *MySQLStore) SearchUsers(ctx context.Context, query string, limit int) (
 	email := strings.ToLower(query)
 	like := "%" + escapeLike(query) + "%"
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT "+userColumns+` FROM users
-		 WHERE is_disabled = 0 AND (uid = ? OR email = ? OR nickname LIKE ?)
-		 ORDER BY (uid = ?) DESC, (email = ?) DESC, created_at ASC
+		userSelectFrom+`
+		 WHERE u.is_disabled = 0 AND (u.uid = ? OR c.email = ? OR u.nickname LIKE ?)
+		 ORDER BY (u.uid = ?) DESC, (c.email = ?) DESC, u.created_at ASC
 		 LIMIT ?`,
 		query, email, like, query, email, limit)
 	if err != nil {
@@ -651,10 +751,11 @@ func (s *MySQLStore) Save(ctx context.Context, msg *proto.Message) error {
 	if msg.NeedAck {
 		needAck = 1
 	}
+	appID := s.resolveUserAppID(ctx, msg.From)
 	_, err := s.db.ExecContext(ctx,
-		`INSERT IGNORE INTO messages (msg_id, seq, cmd, from_uid, to_uid, chat_type, msg_type, content, timestamp, need_ack, recalled)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-		msg.MsgId, msg.Seq, msg.Cmd, msg.From, msg.To,
+		`INSERT IGNORE INTO messages (msg_id, app_id, seq, cmd, from_uid, to_uid, chat_type, msg_type, content, timestamp, need_ack, recalled)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+		msg.MsgId, appID, msg.Seq, msg.Cmd, msg.From, msg.To,
 		msg.ChatType, msg.MsgType, msg.Content, msg.Timestamp, needAck,
 	)
 	if err != nil {
@@ -688,14 +789,14 @@ func (s *MySQLStore) SaveBatch(ctx context.Context, messages []*proto.Message) e
 }
 
 func (s *MySQLStore) saveBatchChunk(ctx context.Context, messages []*proto.Message) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
+	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
 	var query strings.Builder
-	query.Grow(160 + len(messages)*len(row))
+	query.Grow(180 + len(messages)*len(row))
 	query.WriteString(`INSERT IGNORE INTO messages
-		(msg_id, seq, cmd, from_uid, to_uid, chat_type, msg_type, content, timestamp, need_ack, recalled)
+		(msg_id, app_id, seq, cmd, from_uid, to_uid, chat_type, msg_type, content, timestamp, need_ack, recalled)
 		VALUES `)
 
-	args := make([]any, 0, len(messages)*10)
+	args := make([]any, 0, len(messages)*11)
 	rows := 0
 	for _, msg := range messages {
 		if msg == nil {
@@ -709,8 +810,9 @@ func (s *MySQLStore) saveBatchChunk(ctx context.Context, messages []*proto.Messa
 		if msg.NeedAck {
 			needAck = 1
 		}
+		appID := s.resolveUserAppID(ctx, msg.From)
 		args = append(args,
-			msg.MsgId, msg.Seq, msg.Cmd, msg.From, msg.To,
+			msg.MsgId, appID, msg.Seq, msg.Cmd, msg.From, msg.To,
 			msg.ChatType, msg.MsgType, msg.Content, msg.Timestamp, needAck,
 		)
 		rows++
@@ -1245,7 +1347,7 @@ func (s *MySQLStore) ListUsers(ctx context.Context, offset, limit int) ([]*User,
 	}
 
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT "+userColumns+" FROM users ORDER BY created_at DESC LIMIT ? OFFSET ?",
+		userSelectFrom+" ORDER BY u.created_at DESC LIMIT ? OFFSET ?",
 		limit, offset,
 	)
 	if err != nil {
@@ -1275,6 +1377,8 @@ func (s *MySQLStore) DeleteUser(ctx context.Context, uid string) error {
 		query string
 		args  int
 	}{
+		{"DELETE FROM user_credentials WHERE uid = ?", 1},
+		{"DELETE FROM user_push_tokens WHERE uid = ?", 1},
 		{"DELETE FROM friends WHERE uid = ? OR friend_uid = ?", 2},
 		{"DELETE FROM friend_requests WHERE from_uid = ? OR to_uid = ?", 2},
 		{"DELETE FROM friend_remarks WHERE uid = ? OR friend_uid = ?", 2},
@@ -1306,22 +1410,23 @@ func (s *MySQLStore) userExists(ctx context.Context, uid string) (bool, error) {
 	return n > 0, nil
 }
 
-// UpdateUserRole 更新用户的角色。如果用户不存在则返回错误。
-// WHERE 附加 AND role <> ?:排除"已是目标角色"的幂等更新,
-// 避免 MySQL 相同值更新时 RowsAffected=0 误报用户不存在。
+// UpdateUserRole 更新用户的角色（存储在 user_credentials）。如果用户不存在则返回错误。
 func (s *MySQLStore) UpdateUserRole(ctx context.Context, uid, role string) error {
-	result, err := s.db.ExecContext(ctx, "UPDATE users SET role = ? WHERE uid = ? AND role <> ?", role, uid, role)
+	var appID string
+	if err := s.db.QueryRowContext(ctx, "SELECT app_id FROM users WHERE uid = ?", uid).Scan(&appID); err == sql.ErrNoRows {
+		return fmt.Errorf("user %s not found", uid)
+	} else if err != nil {
+		return fmt.Errorf("check user %s: %w", uid, err)
+	}
+	now := time.Now().UnixMilli()
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO user_credentials (uid, app_id, role, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON DUPLICATE KEY UPDATE role = VALUES(role), updated_at = VALUES(updated_at)`,
+		uid, normalizeAppID(appID), role, now, now,
+	)
 	if err != nil {
 		return fmt.Errorf("update user role: %w", err)
-	}
-	if n, _ := result.RowsAffected(); n == 0 {
-		ok, err := s.userExists(ctx, uid)
-		if err != nil {
-			return fmt.Errorf("check user %s: %w", uid, err)
-		}
-		if !ok {
-			return fmt.Errorf("user %s not found", uid)
-		}
 	}
 	return nil
 }
