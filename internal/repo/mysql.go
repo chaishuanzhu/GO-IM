@@ -437,9 +437,8 @@ func (s *MySQLStore) migrateProfile() error {
 	if _, err := s.db.Exec("UPDATE files f LEFT JOIN users u ON f.owner_uid = u.uid SET f.app_id = COALESCE(NULLIF(u.app_id, ''), 'app_goim_official') WHERE f.app_id = ''"); err != nil {
 		return fmt.Errorf("backfill files.app_id: %w", err)
 	}
-	if _, err := s.db.Exec("UPDATE messages m LEFT JOIN users u ON m.from_uid = u.uid SET m.app_id = COALESCE(NULLIF(u.app_id, ''), 'app_goim_official') WHERE m.app_id = ''"); err != nil {
-		return fmt.Errorf("backfill messages.app_id: %w", err)
-	}
+	// 注意：messages 可能包含数百万条历史记录，不在启动迁移中执行全表 UPDATE（避免长事务/OOM）；
+	// 新写入的消息由 Save/SaveBatch 自动填入 app_id，历史数据可按主键分批离线回填。
 	return nil
 }
 
