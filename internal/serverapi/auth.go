@@ -117,11 +117,9 @@ func scopeForPath(path string) string {
 	return sub
 }
 
-// authenticate 校验服务端请求并返回接入方与请求体。
-// 支持三种凭证来源：
-//  1. 动态 app_api_keys 的 X-Api-Key 模式（AppID + <key_id>.<secret>）
-//  2. 动态 app_api_keys 的 HMAC-SHA256 签名模式（兼容 X-Key-Id 可选指定）
-//  3. 传统配置 Registry（环境变量 GOIM_APP_<ID>_SECRET）的 HMAC-SHA256 签名模式
+// authenticate 校验服务端请求并返回接入方与请求体（统一采用 HMAC-SHA256 签名）：
+//  1. 传统配置 Registry（环境变量 GOIM_APP_<ID>_SECRET）
+//  2. 动态 app_api_keys（支持 X-Key-Id 可选指定多 Key 轮换）
 func (a *API) authenticate(r *http.Request) (*App, []byte, int, error) {
 	appID := strings.TrimSpace(r.Header.Get(HeaderAppID))
 	if appID == "" {
@@ -138,27 +136,6 @@ func (a *API) authenticate(r *http.Request) (*App, []byte, int, error) {
 
 	reqScope := scopeForPath(r.URL.Path)
 
-	// 1. 简化 API Key 模式（X-Api-Key: <key_id>.<secret> 或 Authorization: Bearer <key_id>.<secret>）
-	rawKey := strings.TrimSpace(r.Header.Get(appauth.HeaderAPIKey))
-	if rawKey == "" {
-		if authz := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(authz, "Bearer ") {
-			rawKey = strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
-		}
-	}
-	if rawKey != "" && a.appAuth != nil {
-		dynApp, _, err := a.appAuth.VerifyServerAPIKey(r.Context(), appID, rawKey, reqScope)
-		if err != nil {
-			code := http.StatusUnauthorized
-			if errors.Is(err, appauth.ErrAppDisabled) || errors.Is(err, appauth.ErrScopeDenied) {
-				code = http.StatusForbidden
-			}
-			return nil, nil, code, err
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		return &App{ID: dynApp.AppID, WebhookURL: dynApp.WebhookURL, WebhookSecret: dynApp.WebhookSecret}, body, 0, nil
-	}
-
-	// 2. HMAC-SHA256 模式
 	ts := r.Header.Get(HeaderTimestamp)
 	nonce := r.Header.Get(HeaderNonce)
 	sig := r.Header.Get(HeaderSignature)

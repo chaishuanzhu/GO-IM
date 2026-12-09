@@ -27,7 +27,6 @@ const (
 	HeaderAppID          = "X-App-Id"
 	HeaderClientPlatform = "X-Client-Platform"
 	HeaderClientPackage  = "X-Client-Package"
-	HeaderAPIKey         = "X-Api-Key"
 	HeaderKeyID          = "X-Key-Id"
 )
 
@@ -308,58 +307,7 @@ func ExtractClientIdentity(r *http.Request) (appID, platform, pkg string) {
 	return appID, platform, pkg
 }
 
-// VerifyServerAPIKey 校验服务端「AppID + API Key（<key_id>.<secret>）」与 Scope。
-func (e *Engine) VerifyServerAPIKey(ctx context.Context, appID, rawAPIKey, requiredScope string) (*App, *APIKey, error) {
-	appID = strings.TrimSpace(appID)
-	if appID == "" {
-		return nil, nil, ErrMissingAppID
-	}
-	s := e.snap.Load()
-	if s == nil {
-		return nil, nil, ErrAppNotFound
-	}
-	rt := s.apps[appID]
-	if rt == nil || rt.app == nil {
-		e.recordReject(ctx, "serverapi.apikey", appID, ErrAppNotFound.Error())
-		return nil, nil, ErrAppNotFound
-	}
-	if rt.app.Status != 1 {
-		e.recordReject(ctx, "serverapi.apikey", appID, ErrAppDisabled.Error())
-		return nil, nil, ErrAppDisabled
-	}
-	dot := strings.IndexByte(rawAPIKey, '.')
-	if dot <= 0 || dot >= len(rawAPIKey)-1 {
-		e.recordReject(ctx, "serverapi.apikey", appID, "malformed api key")
-		return nil, nil, ErrInvalidAPIKey
-	}
-	keyID := rawAPIKey[:dot]
-	secret := rawAPIKey[dot+1:]
-	k := rt.keys[keyID]
-	if k == nil || !k.Enabled {
-		e.recordReject(ctx, "serverapi.apikey", appID, "unknown key_id="+keyID)
-		return nil, nil, ErrInvalidAPIKey
-	}
-	if k.AuthMode != AuthModeAPIKey && k.AuthMode != AuthModeBoth {
-		e.recordReject(ctx, "serverapi.apikey", appID, "key_id="+keyID+" disallows apikey mode")
-		return nil, nil, ErrInvalidAPIKey
-	}
-	if k.ExpiresAt > 0 && time.Now().Unix() > k.ExpiresAt {
-		e.recordReject(ctx, "serverapi.apikey", appID, "expired key_id="+keyID)
-		return nil, nil, ErrAPIKeyExpired
-	}
-	if !EqualHash(secret, k.SecretHash) {
-		e.recordReject(ctx, "serverapi.apikey", appID, "bad secret for key_id="+keyID)
-		return nil, nil, ErrInvalidAPIKey
-	}
-	if requiredScope != "" && !hasScope(k.Scopes, requiredScope) {
-		e.recordReject(ctx, "serverapi.apikey", appID, "scope denied: "+requiredScope)
-		return nil, nil, ErrScopeDenied
-	}
-	e.touchKeyUsed(k.KeyID)
-	return rt.app, k, nil
-}
-
-// VerifyServerHMAC 使用 app_api_keys 中的 HMAC 密钥验签；keyID 为空时遍历该 App 下所有启用中的 HMAC Key。
+// VerifyServerHMAC 使用 app_api_keys 中的 HMAC 密钥验签；keyID 为空时遍历该 App 下所有启用中的 Key。
 func (e *Engine) VerifyServerHMAC(
 	ctx context.Context,
 	appID, keyID, method, path, timestamp, nonce string,
@@ -396,9 +344,6 @@ func (e *Engine) VerifyServerHMAC(
 
 	for _, k := range candidates {
 		if !k.Enabled || k.Secret == "" {
-			continue
-		}
-		if k.AuthMode != AuthModeHMAC && k.AuthMode != AuthModeBoth {
 			continue
 		}
 		if k.ExpiresAt > 0 && now > k.ExpiresAt {

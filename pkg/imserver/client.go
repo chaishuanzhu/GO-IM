@@ -22,11 +22,10 @@ import (
 	"time"
 )
 
-// 签名与 API Key 请求头，与服务端一致。
+// 签名请求头，与服务端一致。
 const (
 	HeaderAppID     = "X-App-Id"
 	HeaderKeyID     = "X-Key-Id"
-	HeaderAPIKey    = "X-Api-Key"
 	HeaderTimestamp = "X-Timestamp"
 	HeaderNonce     = "X-Nonce"
 	HeaderSignature = "X-Signature"
@@ -46,7 +45,6 @@ type Client struct {
 	appID   string
 	keyID   string // 可选：指定多 Key 轮换时的 key_id
 	secret  string
-	apiKey  string // 非空时使用简化 X-Api-Key 模式（<key_id>.<secret>）
 	// HTTP 默认超时 10 秒，可替换。
 	HTTP *http.Client
 	now  func() time.Time
@@ -58,17 +56,6 @@ func New(baseURL, appID, secret string) *Client {
 		baseURL: strings.TrimRight(baseURL, "/"),
 		appID:   appID,
 		secret:  secret,
-		HTTP:    &http.Client{Timeout: 10 * time.Second},
-		now:     time.Now,
-	}
-}
-
-// NewWithAPIKey 创建简化 API Key 模式客户端（apiKey 形如 "<key_id>.<secret>"）。
-func NewWithAPIKey(baseURL, appID, apiKey string) *Client {
-	return &Client{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		appID:   appID,
-		apiKey:  apiKey,
 		HTTP:    &http.Client{Timeout: 10 * time.Second},
 		now:     time.Now,
 	}
@@ -112,18 +99,14 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(HeaderAppID, c.appID)
-	if c.apiKey != "" {
-		req.Header.Set(HeaderAPIKey, c.apiKey)
-	} else {
-		if c.keyID != "" {
-			req.Header.Set(HeaderKeyID, c.keyID)
-		}
-		ts := strconv.FormatInt(c.now().Unix(), 10)
-		n := nonce()
-		req.Header.Set(HeaderTimestamp, ts)
-		req.Header.Set(HeaderNonce, n)
-		req.Header.Set(HeaderSignature, Sign(c.secret, http.MethodPost, fullPath, ts, n, body))
+	if c.keyID != "" {
+		req.Header.Set(HeaderKeyID, c.keyID)
 	}
+	ts := strconv.FormatInt(c.now().Unix(), 10)
+	n := nonce()
+	req.Header.Set(HeaderTimestamp, ts)
+	req.Header.Set(HeaderNonce, n)
+	req.Header.Set(HeaderSignature, Sign(c.secret, http.MethodPost, fullPath, ts, n, body))
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return err

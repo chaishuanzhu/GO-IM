@@ -136,7 +136,6 @@ export default function App() {
   const [fCliRemark, setFCliRemark] = useState("");
 
   const [fKeyName, setFKeyName] = useState("");
-  const [fKeyMode, setFKeyMode] = useState<"hmac" | "apikey" | "both">("hmac");
   const [fKeyScopes, setFKeyScopes] = useState("users,groups,messages,signals,reports");
 
   const [fUserExt, setFUserExt] = useState("");
@@ -460,18 +459,26 @@ let cfg = GoImConfig(
     bundleID: Bundle.main.bundleIdentifier ?? "com.goim.kmp"
 )`,
     go: `// Go Server SDK 调用（HMAC-SHA256）
-cli := imserver.New(imserver.Config{
-    BaseURL: "https://im.chaisz.com",
-    AppID:   "${appIdStr}",
-    KeyID:   "${sampleKey}",
-    Secret:  os.Getenv("GOIM_APP_SECRET"),
-})`,
-    curl: `# 服务端简化 API Key 调用示例
+cli := imserver.New(
+    "https://im.chaisz.com",
+    "${appIdStr}",
+    os.Getenv("GOIM_APP_SECRET"),
+).WithKeyID("${sampleKey}")`,
+    curl: `# 服务端 HMAC-SHA256 签名调用示例
+TS=$(date +%s)
+NONCE=$(openssl rand -hex 16)
+BODY='{"external_id":"user_1001","ttl_seconds":86400}'
+SIG=$(printf 'POST\n/server/v1/users/token\n%s\n%s\n%s' "$TS" "$NONCE" "$BODY" \\
+  | openssl dgst -sha256 -hmac "$GOIM_APP_SECRET" | awk '{print $2}')
+
 curl -X POST https://im.chaisz.com/server/v1/users/token \\
   -H "Content-Type: application/json" \\
   -H "X-App-Id: ${appIdStr}" \\
-  -H "X-Api-Key: ${sampleKey}.<YOUR_SECRET>" \\
-  -d '{"external_id":"user_1001","ttl":86400}'`,
+  -H "X-Key-Id: ${sampleKey}" \\
+  -H "X-Timestamp: $TS" \\
+  -H "X-Nonce: $NONCE" \\
+  -H "X-Signature: $SIG" \\
+  -d "$BODY"`,
   };
 
   const filteredApps = apps.filter((a) => {
@@ -1304,9 +1311,9 @@ curl -X POST https://im.chaisz.com/server/v1/users/token \\
               <div className="space-y-5">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h1 className="text-xl font-semibold">服务端 API Key 凭证</h1>
+                    <h1 className="text-xl font-semibold">服务端 HMAC 签名凭证</h1>
                     <p className="mt-1 text-xs text-zinc-400">
-                      支持 HMAC-SHA256 与 X-Api-Key 双模式鉴权，多 Key 并存可零中断轮换
+                      统一使用 HMAC-SHA256 签名鉴权（Key ID + Secret），多 Key 并存可零中断轮换
                     </p>
                   </div>
                   <button
@@ -1325,7 +1332,6 @@ curl -X POST https://im.chaisz.com/server/v1/users/token \\
                       <tr>
                         <th className="px-4 py-2.5 font-medium">Key ID</th>
                         <th className="px-4 py-2.5 font-medium">名称</th>
-                        <th className="px-4 py-2.5 font-medium">模式</th>
                         <th className="px-4 py-2.5 font-medium">Scopes</th>
                         <th className="px-4 py-2.5 font-medium">启用</th>
                         <th className="px-4 py-2.5 font-medium text-right">操作</th>
@@ -1336,7 +1342,6 @@ curl -X POST https://im.chaisz.com/server/v1/users/token \\
                         <tr key={k.key_id} className="hover:bg-zinc-900/40">
                           <td className="px-4 py-3 font-mono text-zinc-200">{k.key_id}</td>
                           <td className="px-4 py-3 text-zinc-200">{k.name}</td>
-                          <td className="px-4 py-3 uppercase text-indigo-300">{k.auth_mode}</td>
                           <td className="px-4 py-3 font-mono text-zinc-400">{k.scopes}</td>
                           <td className="px-4 py-3">
                             <input
@@ -1691,20 +1696,6 @@ curl -X POST https://im.chaisz.com/server/v1/users/token \\
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-zinc-300">鉴权模式</label>
-                    <select
-                      value={fKeyMode}
-                      onChange={(e) =>
-                        setFKeyMode(e.target.value as "hmac" | "apikey" | "both")
-                      }
-                      className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-3 py-2 text-zinc-100"
-                    >
-                      <option value="hmac">HMAC-SHA256 签名（推荐）</option>
-                      <option value="apikey">API Key 直传</option>
-                      <option value="both">兼容双模式</option>
-                    </select>
-                  </div>
-                  <div>
                     <label className="mb-1.5 block text-zinc-300">权限 Scopes</label>
                     <input
                       value={fKeyScopes}
@@ -1791,12 +1782,11 @@ curl -X POST https://im.chaisz.com/server/v1/users/token \\
                     } else if (drawer === "create_key" && selectedApp) {
                       const res = await api.createKey(selectedApp.app_id, {
                         name: fKeyName,
-                        auth_mode: fKeyMode,
                         scopes: fKeyScopes,
                       });
                       setOneTimeSecret({
-                        label: `API Key 凭证（${res.key.key_id}）`,
-                        value: `${res.key.key_id}.${res.secret}`,
+                        label: `HMAC Secret（Key ID: ${res.key.key_id}）`,
+                        value: res.secret,
                       });
                       setFKeyName("");
                       await loadAppDetails(selectedApp.app_id, userSearch);

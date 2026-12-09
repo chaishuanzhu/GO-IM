@@ -97,7 +97,7 @@ func TestEngineClientVerification(t *testing.T) {
 	}
 }
 
-func TestEngineServerAPIKeyAndHMAC(t *testing.T) {
+func TestEngineServerHMAC(t *testing.T) {
 	ctx := context.Background()
 	store := NewMemoryStore()
 
@@ -106,8 +106,8 @@ func TestEngineServerAPIKeyAndHMAC(t *testing.T) {
 	if err := store.CreateAPIKey(ctx, &APIKey{
 		KeyID:      keyID,
 		AppID:      "app_srv",
-		Name:       "Prod Both",
-		AuthMode:   AuthModeBoth,
+		Name:       "Prod HMAC",
+		AuthMode:   AuthModeHMAC,
 		SecretHash: HashSecret(secret),
 		Secret:     secret,
 		Scopes:     "users,messages",
@@ -119,23 +119,7 @@ func TestEngineServerAPIKeyAndHMAC(t *testing.T) {
 
 	eng := NewEngine(store, ModeEnforce, nil)
 
-	// 1. API Key 校验通过
-	raw := keyID + "." + secret
-	if _, _, err := eng.VerifyServerAPIKey(ctx, "app_srv", raw, "users"); err != nil {
-		t.Fatalf("expected apikey pass, got %v", err)
-	}
-
-	// 2. Scope 不足拒绝
-	if _, _, err := eng.VerifyServerAPIKey(ctx, "app_srv", raw, "reports"); err != ErrScopeDenied {
-		t.Fatalf("expected ErrScopeDenied, got %v", err)
-	}
-
-	// 3. 错误 Secret 拒绝
-	if _, _, err := eng.VerifyServerAPIKey(ctx, "app_srv", keyID+".wrong", "users"); err != ErrInvalidAPIKey {
-		t.Fatalf("expected ErrInvalidAPIKey, got %v", err)
-	}
-
-	// 4. HMAC-SHA256 验签通过
+	// 1. HMAC-SHA256 验签通过
 	body := []byte(`{"external_id":"u1"}`)
 	ts := "1700000000"
 	nonce := "n123"
@@ -144,7 +128,12 @@ func TestEngineServerAPIKeyAndHMAC(t *testing.T) {
 		t.Fatalf("expected hmac pass, got %v", err)
 	}
 
-	// 5. 篡改 body 验签失败
+	// 2. Scope 不足拒绝
+	if _, _, err := eng.VerifyServerHMAC(ctx, "app_srv", keyID, "POST", "/server/v1/users/token", ts, nonce, body, sig, "reports"); err != ErrScopeDenied {
+		t.Fatalf("expected ErrScopeDenied, got %v", err)
+	}
+
+	// 3. 篡改 body 验签失败
 	if _, _, err := eng.VerifyServerHMAC(ctx, "app_srv", keyID, "POST", "/server/v1/users/token", ts, nonce, []byte(`{}`), sig, "users"); err != ErrInvalidAPIKey {
 		t.Fatalf("expected hmac reject on tampered body, got %v", err)
 	}

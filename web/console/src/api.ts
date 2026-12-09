@@ -42,7 +42,6 @@ export interface ApiKeyItem {
   key_id: string;
   app_id: string;
   name: string;
-  auth_mode: "hmac" | "apikey" | "both";
   scopes: string;
   enabled: boolean;
   last_used_at: number;
@@ -190,7 +189,7 @@ export const api = {
     req<{ keys: ApiKeyItem[] }>(`apps/${encodeURIComponent(appId)}/keys`),
   createKey: (
     appId: string,
-    payload: { name: string; auth_mode: string; scopes: string }
+    payload: { name: string; scopes: string }
   ) =>
     req<{ key: ApiKeyItem; secret: string }>(`apps/${encodeURIComponent(appId)}/keys`, {
       method: "POST",

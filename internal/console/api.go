@@ -795,17 +795,12 @@ func (a *API) handleListKeys(w http.ResponseWriter, r *http.Request, app *appaut
 func (a *API) handleCreateKey(w http.ResponseWriter, r *http.Request, actor *appauth.ConsoleUser, app *appauth.App) {
 	var req struct {
 		Name      string `json:"name"`
-		AuthMode  string `json:"auth_mode"`
 		Scopes    string `json:"scopes"`
 		ExpiresAt int64  `json:"expires_at"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
-	}
-	mode := req.AuthMode
-	if mode != appauth.AuthModeHMAC && mode != appauth.AuthModeAPIKey && mode != appauth.AuthModeBoth {
-		mode = appauth.AuthModeHMAC
 	}
 	scopes := strings.TrimSpace(req.Scopes)
 	if scopes == "" {
@@ -820,7 +815,7 @@ func (a *API) handleCreateKey(w http.ResponseWriter, r *http.Request, actor *app
 		KeyID:      keyID,
 		AppID:      app.AppID,
 		Name:       name,
-		AuthMode:   mode,
+		AuthMode:   appauth.AuthModeHMAC,
 		SecretHash: appauth.HashSecret(secret),
 		Secret:     secret,
 		Scopes:     scopes,
@@ -832,7 +827,7 @@ func (a *API) handleCreateKey(w http.ResponseWriter, r *http.Request, actor *app
 		return
 	}
 	a.engine.NotifyReload(r.Context(), app.AppID)
-	a.audit(r.Context(), "key_change", actor.Email, "apikey.created", app.AppID, keyID, "ok", "mode="+mode)
+	a.audit(r.Context(), "key_change", actor.Email, "apikey.created", app.AppID, keyID, "ok", "scopes="+scopes)
 	// Secret 仅在创建响应中一次性返回
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"key":    k,

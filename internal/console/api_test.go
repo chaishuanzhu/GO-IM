@@ -3,6 +3,9 @@ package console
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -177,9 +180,8 @@ func TestConsoleEndToEndRBACAndAppLifecycle(t *testing.T) {
 
 	// 6. Dev A 签发 API Key（明文 secret 一次性返回）并直接通过 Engine 验证
 	rr = doJSON(t, api, http.MethodPost, Prefix+"apps/"+appID+"/keys", devATok, map[string]string{
-		"name":      "Backend Key",
-		"auth_mode": "both",
-		"scopes":    "users,messages",
+		"name":   "Backend Key",
+		"scopes": "users,messages",
 	})
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("create key failed: %d %s", rr.Code, rr.Body.String())
@@ -192,7 +194,12 @@ func TestConsoleEndToEndRBACAndAppLifecycle(t *testing.T) {
 	if keyResp.Secret == "" || keyResp.Key.KeyID == "" {
 		t.Fatalf("expected key_id and one-time secret, got %+v", keyResp)
 	}
-	if _, _, err := eng.VerifyServerAPIKey(ctx, appID, keyResp.Key.KeyID+"."+keyResp.Secret, "users"); err != nil {
+	body := []byte(`{"external_id":"u1"}`)
+	mac := hmac.New(sha256.New, []byte(keyResp.Secret))
+	mac.Write([]byte("POST\n/server/v1/users/token\n1700000000\nn1\n"))
+	mac.Write(body)
+	sig := hex.EncodeToString(mac.Sum(nil))
+	if _, _, err := eng.VerifyServerHMAC(ctx, appID, keyResp.Key.KeyID, "POST", "/server/v1/users/token", "1700000000", "n1", body, sig, "users"); err != nil {
 		t.Fatalf("newly created key should verify immediately: %v", err)
 	}
 

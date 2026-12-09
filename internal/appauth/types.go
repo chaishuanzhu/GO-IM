@@ -17,9 +17,7 @@ const (
 	ModeWarn    = "warn"
 	ModeEnforce = "enforce"
 
-	AuthModeHMAC   = "hmac"
-	AuthModeAPIKey = "apikey"
-	AuthModeBoth   = "both"
+	AuthModeHMAC = "hmac"
 )
 
 // 校验与存储哨兵错误。
@@ -95,7 +93,7 @@ type APIKey struct {
 	KeyID      string `json:"key_id"`
 	AppID      string `json:"app_id"`
 	Name       string `json:"name"`
-	AuthMode   string `json:"auth_mode"` // hmac | apikey | both
+	AuthMode   string `json:"auth_mode"` // 固定为 "hmac"
 	SecretHash string `json:"-"`         // SHA-256 hex
 	Secret     string `json:"-"`         // 解密后的明文（仅供 HMAC 验签，不序列化返回）
 	Scopes     string `json:"scopes"`    // 逗号分隔，如 "users,groups,messages,signals,reports"
