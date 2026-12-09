@@ -405,6 +405,12 @@ func (s *Server) HandleGroupJoin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, ErrChatroomManaged.Error(), http.StatusForbidden)
 		return
 	}
+	if s.router != nil {
+		if g, err := s.groupStore.Get(r.Context(), groupID); err == nil && g != nil && !s.router.sameTenant(r.Context(), claims.UID, g.OwnerUID) {
+			http.Error(w, "cross-app group join forbidden", http.StatusForbidden)
+			return
+		}
+	}
 	if err := s.groupStore.AddMember(r.Context(), groupID, claims.UID); err != nil {
 		switch err {
 		case ErrGroupNotFound:

@@ -513,8 +513,26 @@ func (a *API) groupsCreate(ctx context.Context, app *App, body []byte) (any, err
 	return view, nil
 }
 
+// ensureGroupOwner 校验群归属于当前调用方应用，防止跨应用越权读取或修改群。
+func (a *API) ensureGroupOwner(ctx context.Context, app *App, g *gateway.Group) error {
+	if app == nil || app.ID == "" || g == nil || g.OwnerUID == "" || a.users == nil {
+		return nil
+	}
+	if strings.HasPrefix(g.OwnerUID, "sys:") {
+		if g.OwnerUID[4:] != app.ID {
+			return notFound("group not found")
+		}
+		return nil
+	}
+	u, err := a.users.GetByUID(ctx, g.OwnerUID)
+	if err == nil && u != nil && u.AppID != "" && u.AppID != app.ID {
+		return notFound("group not found")
+	}
+	return nil
+}
+
 // groupsGet 返回群信息与成员（按加入顺序）。
-func (a *API) groupsGet(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) groupsGet(ctx context.Context, app *App, body []byte) (any, error) {
 	if err := a.needGroups(); err != nil {
 		return nil, err
 	}
@@ -530,6 +548,9 @@ func (a *API) groupsGet(ctx context.Context, _ *App, body []byte) (any, error) {
 	g, err := a.groups.Get(ctx, req.GroupID)
 	if err != nil {
 		return nil, groupError(err)
+	}
+	if err := a.ensureGroupOwner(ctx, app, g); err != nil {
+		return nil, err
 	}
 	view := viewOfGroup(g)
 	if view.Members, err = a.groups.GetMembers(ctx, g.ID); err != nil {
@@ -554,8 +575,12 @@ func (a *API) parseMembers(ctx context.Context, app *App, body []byte) (string, 
 	if req.GroupID == "" || len(req.Users) == 0 {
 		return "", nil, badRequest("group_id and users required")
 	}
-	if _, err := a.groups.Get(ctx, req.GroupID); err != nil {
+	g, err := a.groups.Get(ctx, req.GroupID)
+	if err != nil {
 		return "", nil, groupError(err)
+	}
+	if err := a.ensureGroupOwner(ctx, app, g); err != nil {
+		return "", nil, err
 	}
 	uids, err := a.resolveUIDs(ctx, app, req.Users)
 	return req.GroupID, uids, err
@@ -618,11 +643,15 @@ func (a *API) groupsDismiss(ctx context.Context, app *App, body []byte) (any, er
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	members, err := a.groups.GetMembers(ctx, req.GroupID)
+	g, err := a.groups.Get(ctx, req.GroupID)
 	if err != nil {
 		return nil, groupError(err)
 	}
-	if _, err := a.groups.Get(ctx, req.GroupID); err != nil {
+	if err := a.ensureGroupOwner(ctx, app, g); err != nil {
+		return nil, err
+	}
+	members, err := a.groups.GetMembers(ctx, req.GroupID)
+	if err != nil {
 		return nil, groupError(err)
 	}
 	a.messenger.NotifyGroup(ctx, app.SystemUID(), req.GroupID, "group_dismissed", members)
@@ -651,8 +680,12 @@ func (a *API) resolveTarget(ctx context.Context, app *App, t target) (int32, str
 		if err := a.needGroups(); err != nil {
 			return 0, "", err
 		}
-		if _, err := a.groups.Get(ctx, t.GroupID); err != nil {
+		g, err := a.groups.Get(ctx, t.GroupID)
+		if err != nil {
 			return 0, "", groupError(err)
+		}
+		if err := a.ensureGroupOwner(ctx, app, g); err != nil {
+			return 0, "", err
 		}
 		return proto.ChatTypeGroup, t.GroupID, nil
 	case t.To != nil:
@@ -752,7 +785,7 @@ func (a *API) signalsSend(ctx context.Context, app *App, body []byte) (any, erro
 }
 
 // tokensVerify 校验客户端提交的 IM 令牌（接入方后端用它认证自己的 HTTP 请求）。
-func (a *API) tokensVerify(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) tokensVerify(ctx context.Context, app *App, body []byte) (any, error) {
 	var req struct {
 		Token string `json:"token"`
 	}
@@ -768,6 +801,9 @@ func (a *API) tokensVerify(ctx context.Context, _ *App, body []byte) (any, error
 			reason = "invalid token"
 		}
 		return map[string]any{"valid": false, "reason": reason}, nil
+	}
+	if app != nil && app.ID != "" && claims.AppID != "" && claims.AppID != app.ID {
+		return map[string]any{"valid": false, "reason": "app mismatch"}, nil
 	}
 	resp := map[string]any{"valid": true, "uid": claims.UID, "nickname": claims.Nickname, "role": claims.Role}
 	if claims.ExpiresAt != nil {
@@ -795,8 +831,24 @@ func (a *API) requireModeration() error {
 	return nil
 }
 
+// reportBelongsToApp 判断举报是否属于当前调用方应用（基于被举报人/举报人的 app_id）。
+func (a *API) reportBelongsToApp(ctx context.Context, app *App, rep moderation.Report) bool {
+	if app == nil || app.ID == "" || a.users == nil {
+		return true
+	}
+	for _, uid := range []string{rep.TargetUID, rep.ReporterUID} {
+		if uid == "" {
+			continue
+		}
+		if u, err := a.users.GetByUID(ctx, uid); err == nil && u != nil && u.AppID != "" {
+			return u.AppID == app.ID
+		}
+	}
+	return true
+}
+
 // reportsList 分页列出举报（新的在前）：{"status":"pending|handled|all","offset","limit"(≤200)}。
-func (a *API) reportsList(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) reportsList(ctx context.Context, app *App, body []byte) (any, error) {
 	if err := a.requireModeration(); err != nil {
 		return nil, err
 	}
@@ -824,13 +876,16 @@ func (a *API) reportsList(ctx context.Context, _ *App, body []byte) (any, error)
 	lookup := a.userViews(ctx)
 	out := make([]ReportView, 0, len(reports))
 	for _, r := range reports {
+		if !a.reportBelongsToApp(ctx, app, r) {
+			continue
+		}
 		out = append(out, ReportView{Report: r, Reporter: lookup(r.ReporterUID), Target: lookup(r.TargetUID)})
 	}
 	return map[string]any{"reports": out, "total": total, "pending": pending, "offset": req.Offset, "limit": req.Limit}, nil
 }
 
 // reportsGet 返回一条举报：{"id"}。
-func (a *API) reportsGet(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) reportsGet(ctx context.Context, app *App, body []byte) (any, error) {
 	if err := a.requireModeration(); err != nil {
 		return nil, err
 	}
@@ -849,6 +904,9 @@ func (a *API) reportsGet(ctx context.Context, _ *App, body []byte) (any, error) 
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !a.reportBelongsToApp(ctx, app, *rep) {
+		return nil, notFound("report not found")
 	}
 	lookup := a.userViews(ctx)
 	return ReportView{Report: *rep, Reporter: lookup(rep.ReporterUID), Target: lookup(rep.TargetUID)}, nil
@@ -900,6 +958,9 @@ func (a *API) reportsResolve(ctx context.Context, app *App, body []byte) (any, e
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !a.reportBelongsToApp(ctx, app, *rep) {
+		return nil, notFound("report not found")
 	}
 	switch req.Action {
 	case "ignore":

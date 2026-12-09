@@ -521,7 +521,7 @@ func (s *Server) HandleProfile(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		if u == nil {
+		if u == nil || (s.router != nil && !s.router.sameTenant(ctx, claims.UID, u.UID)) {
 			http.Error(w, "user not found", http.StatusNotFound)
 			return
 		}
@@ -653,6 +653,9 @@ func (s *Server) HandleProfiles(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]interface{}, 0, len(users))
 	for _, u := range users {
+		if s.router != nil && !s.router.sameTenant(r.Context(), claims.UID, u.UID) {
+			continue
+		}
 		out = append(out, publicProfile(u))
 	}
 	writeJSON(w, map[string]interface{}{"users": out})

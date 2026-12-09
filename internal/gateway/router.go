@@ -1471,6 +1471,12 @@ func (r *Router) handleGroupJoin(ctx context.Context, sender *Client, msg *proto
 		r.sendGroupError(sender, proto.CmdGroupJoin, ErrChatroomManaged.Error())
 		return
 	}
+	if r.groupStore != nil {
+		if g, err := r.groupStore.Get(ctx, groupID); err == nil && g != nil && !r.sameTenant(ctx, sender.UID, g.OwnerUID) {
+			r.sendGroupError(sender, proto.CmdGroupJoin, "cross-app group join forbidden")
+			return
+		}
+	}
 
 	// 优先尝试 gRPC Logic 服务。
 	if r.logicClient != nil {
