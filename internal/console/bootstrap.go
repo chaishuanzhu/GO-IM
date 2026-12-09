@@ -11,28 +11,32 @@ import (
 
 // BootstrapOptions 控制首次启动自动初始化超管与默认官方应用。
 type BootstrapOptions struct {
-	SuperAdminEmail string // 为空时默认使用 admin@goim.local
-	DefaultAppID    string // 为空时默认使用 app_goim_official
-	DevMode         bool   // 开发模式允许固定初始密码便于本地联调
+	SuperAdminEmail string                                                    // 为空时默认使用 admin@goim.local
+	DefaultAppID    string                                                    // 为空时默认使用 app_goim_official
+	DevMode         bool                                                      // 开发模式允许固定初始密码便于本地联调
+	SendEmail       func(ctx context.Context, to, subject, body string) error // 可选：向新创建的超管发送初始密码邮件
 }
 
 // Bootstrap 确保平台至少存在一位超级管理员和一个默认官方应用。
 // 若新建了超管账号，返回其初始明文密码（生产环境通过邮件或启动日志交付，首次登录须改密）。
 func (a *API) Bootstrap(ctx context.Context, opt BootstrapOptions) (initialPassword string, err error) {
-	email := strings.ToLower(strings.TrimSpace(opt.SuperAdminEmail))
+	explicitEmail := strings.ToLower(strings.TrimSpace(opt.SuperAdminEmail))
+	email := explicitEmail
 	if email == "" {
 		email = "admin@goim.local"
 	}
 
 	var admin *appauth.ConsoleUser
-	users, err := a.store.ListConsoleUsers(ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, u := range users {
-		if u.Role == appauth.RoleSuperAdmin {
-			admin = u
-			break
+	if explicitEmail == "" {
+		users, err := a.store.ListConsoleUsers(ctx)
+		if err != nil {
+			return "", err
+		}
+		for _, u := range users {
+			if u.Role == appauth.RoleSuperAdmin {
+				admin = u
+				break
+			}
 		}
 	}
 
@@ -50,7 +54,7 @@ func (a *API) Bootstrap(ctx context.Context, opt BootstrapOptions) (initialPassw
 		} else if errors.Is(err, appauth.ErrNotFound) {
 			pw := generateInitialPassword()
 			mustChange := true
-			if opt.DevMode && opt.SuperAdminEmail == "" {
+			if opt.DevMode && explicitEmail == "" {
 				pw = "admin123456"
 				mustChange = false
 			}
@@ -73,7 +77,20 @@ func (a *API) Bootstrap(ctx context.Context, opt BootstrapOptions) (initialPassw
 			}
 			admin = u
 			initialPassword = pw
-			log.Printf("[console] bootstrapped super_admin email=%s initial_password=%s (must_change=%v)", email, pw, mustChange)
+			if opt.SendEmail != nil {
+				subject := "GO-IM Console 超级管理员初始密码"
+				body := "GO-IM 管理后台已为您创建超级管理员账号：\n\n" +
+					"登录邮箱：" + email + "\n" +
+					"初始密码：" + pw + "\n\n" +
+					"首次登录管理后台（/console/）后请立即修改密码。\n"
+				if mErr := opt.SendEmail(ctx, email, subject, body); mErr != nil {
+					log.Printf("[console] WARNING: send super_admin email to %s failed: %v; initial_password=%s", email, mErr, pw)
+				} else {
+					log.Printf("[console] bootstrapped super_admin email=%s (initial password emailed, must_change=%v)", email, mustChange)
+				}
+			} else {
+				log.Printf("[console] bootstrapped super_admin email=%s initial_password=%s (must_change=%v)", email, pw, mustChange)
+			}
 		} else {
 			return "", err
 		}

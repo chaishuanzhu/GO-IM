@@ -440,19 +440,6 @@ func NewApp(cfg *configs.Config) (*App, error) {
 			JWTSecret: cSecret,
 			ImUsers:   imUserSvc,
 		})
-		adminEmail := cfg.Gateway.Console.SuperAdminEmail
-		if adminEmail == "" {
-			adminEmail = cfg.AdminEmail
-		}
-		bootCtx, bootCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if _, bErr := consoleAPI.Bootstrap(bootCtx, console.BootstrapOptions{
-			SuperAdminEmail: adminEmail,
-			DefaultAppID:    cfg.Gateway.Console.DefaultAppID,
-			DevMode:         cfg.Gateway.Auth.DevMode,
-		}); bErr != nil {
-			log.Printf("[console] WARNING: bootstrap failed: %v", bErr)
-		}
-		bootCancel()
 	}
 
 	serverAPI, serverApps, err := setupServerAPI(cfg, mysqlStore, rdb, groupStore, server, router, modSvc, appAuthEng)
@@ -598,6 +585,31 @@ func NewApp(cfg *configs.Config) (*App, error) {
 			}
 			cancel()
 		}
+	}
+
+	if consoleAPI != nil {
+		adminEmail := cfg.Gateway.Console.SuperAdminEmail
+		if adminEmail == "" {
+			adminEmail = cfg.AdminEmail
+		}
+		var sendEmail func(ctx context.Context, to, subject, body string) error
+		if cfg.Gateway.Mail.Enabled {
+			if m, err := gateway.NewSMTPMailer(cfg.Gateway.Mail); err == nil {
+				sendEmail = func(ctx context.Context, to, subject, body string) error {
+					return m.Send(ctx, to, subject, body, "")
+				}
+			}
+		}
+		bootCtx, bootCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if _, bErr := consoleAPI.Bootstrap(bootCtx, console.BootstrapOptions{
+			SuperAdminEmail: adminEmail,
+			DefaultAppID:    cfg.Gateway.Console.DefaultAppID,
+			DevMode:         cfg.Gateway.Auth.DevMode,
+			SendEmail:       sendEmail,
+		}); bErr != nil {
+			log.Printf("[console] WARNING: bootstrap failed: %v", bErr)
+		}
+		bootCancel()
 	}
 
 	// 为 /health 端点注册依赖健康检查。
