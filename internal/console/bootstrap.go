@@ -3,6 +3,7 @@ package console
 import (
 	"context"
 	"errors"
+	stdhtml "html"
 	"log"
 	"strings"
 
@@ -11,10 +12,10 @@ import (
 
 // BootstrapOptions 控制首次启动自动初始化超管与默认官方应用。
 type BootstrapOptions struct {
-	SuperAdminEmail string                                                    // 为空时默认使用 admin@goim.local
-	DefaultAppID    string                                                    // 为空时默认使用 app_goim_official
-	DevMode         bool                                                      // 开发模式允许固定初始密码便于本地联调
-	SendEmail       func(ctx context.Context, to, subject, body string) error // 可选：向新创建的超管发送初始密码邮件
+	SuperAdminEmail string                                                          // 为空时默认使用 admin@goim.local
+	DefaultAppID    string                                                          // 为空时默认使用 app_goim_official
+	DevMode         bool                                                            // 开发模式允许固定初始密码便于本地联调
+	SendEmail       func(ctx context.Context, to, subject, text, html string) error // 可选：向新创建的超管发送初始密码邮件
 }
 
 // Bootstrap 确保平台至少存在一位超级管理员和一个默认官方应用。
@@ -78,12 +79,8 @@ func (a *API) Bootstrap(ctx context.Context, opt BootstrapOptions) (initialPassw
 			admin = u
 			initialPassword = pw
 			if opt.SendEmail != nil {
-				subject := "GO-IM Console 超级管理员初始密码"
-				body := "GO-IM 管理后台已为您创建超级管理员账号：\n\n" +
-					"登录邮箱：" + email + "\n" +
-					"初始密码：" + pw + "\n\n" +
-					"首次登录管理后台（/console/）后请立即修改密码。\n"
-				if mErr := opt.SendEmail(ctx, email, subject, body); mErr != nil {
+				subject, text, htmlBody := consoleSuperAdminMail(email, pw)
+				if mErr := opt.SendEmail(ctx, email, subject, text, htmlBody); mErr != nil {
 					log.Printf("[console] WARNING: send super_admin email to %s failed: %v; initial_password=%s", email, mErr, pw)
 				} else {
 					log.Printf("[console] bootstrapped super_admin email=%s (initial password emailed, must_change=%v)", email, mustChange)
@@ -156,4 +153,21 @@ func (a *API) Bootstrap(ctx context.Context, opt BootstrapOptions) (initialPassw
 		a.engine.NotifyReload(ctx, defaultAppID)
 	}
 	return initialPassword, nil
+}
+
+func consoleSuperAdminMail(email, password string) (subject, text, htmlBody string) {
+	subject = "GO-IM Console 超级管理员账号已创建"
+	text = "GO-IM 管理后台已为你创建超级管理员账号。\n\n" +
+		"登录邮箱：" + email + "\n" +
+		"初始密码：" + password + "\n\n" +
+		"首次登录管理后台（/console/）后需要先设置新密码。请妥善保管本邮件，改密后可删除。\n"
+	htmlBody = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#1f2329">` +
+		`<h2 style="margin:0 0 16px;font-size:18px">GO-IM Console</h2>` +
+		`<p style="margin:0 0 12px">已为你创建管理后台超级管理员账号。</p>` +
+		`<p style="margin:0 0 4px">登录邮箱：` + stdhtml.EscapeString(email) + `</p>` +
+		`<p style="margin:0 0 4px">初始密码：</p>` +
+		`<p style="margin:0 0 16px;font-size:22px;font-weight:600;font-family:Menlo,Consolas,monospace;letter-spacing:2px">` + stdhtml.EscapeString(password) + `</p>` +
+		`<p style="margin:0;color:#8f959e;font-size:13px">首次登录管理后台（/console/）后需要先设置新密码。请妥善保管本邮件，改密后可删除。</p>` +
+		`</div>`
+	return
 }

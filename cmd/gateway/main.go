@@ -592,12 +592,10 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		if adminEmail == "" {
 			adminEmail = cfg.AdminEmail
 		}
-		var sendEmail func(ctx context.Context, to, subject, body string) error
+		var sendEmail func(ctx context.Context, to, subject, text, html string) error
 		if cfg.Gateway.Mail.Enabled {
 			if m, err := gateway.NewSMTPMailer(cfg.Gateway.Mail); err == nil {
-				sendEmail = func(ctx context.Context, to, subject, body string) error {
-					return m.Send(ctx, to, subject, body, "")
-				}
+				sendEmail = m.Send
 			}
 		}
 		bootCtx, bootCancel := context.WithTimeout(context.Background(), 30*time.Second)
