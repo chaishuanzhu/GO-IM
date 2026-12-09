@@ -165,10 +165,19 @@ func (s *MySQLStore) Close() error {
 func (s *MySQLStore) migrate() error {
 	userTable := `
 	CREATE TABLE IF NOT EXISTS users (
-		uid           VARCHAR(64)  PRIMARY KEY,
-		nickname      VARCHAR(128) NOT NULL,
-		password_hash VARCHAR(256) NOT NULL DEFAULT '',
-		created_at    BIGINT       NOT NULL
+		uid            VARCHAR(64)  PRIMARY KEY,
+		app_id         VARCHAR(64)  NOT NULL DEFAULT 'app_goim_official',
+		external_id    VARCHAR(128) NULL,
+		nickname       VARCHAR(128) NOT NULL,
+		avatar_file_id BIGINT       NOT NULL DEFAULT 0,
+		signature      VARCHAR(255) NOT NULL DEFAULT '',
+		is_disabled    TINYINT      NOT NULL DEFAULT 0,
+		token_version  BIGINT       NOT NULL DEFAULT 0,
+		created_at     BIGINT       NOT NULL,
+		updated_at     BIGINT       NOT NULL DEFAULT 0,
+		UNIQUE KEY uk_app_external_id (app_id, external_id),
+		INDEX idx_users_app_created (app_id, created_at),
+		INDEX idx_nickname (nickname)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
 
 	// 本地登录凭据表（与 users 解耦）：仅自有邮箱/密码登录体系使用，(app_id, email) 联合唯一。
@@ -343,16 +352,6 @@ func (s *MySQLStore) migrate() error {
 		}
 	}
 
-	// 为管理员用户添加 role 列（尽力而为的迁移）。
-	roleDDL := `ALTER TABLE users ADD COLUMN role VARCHAR(16) NOT NULL DEFAULT 'user'`
-	if _, err := s.db.Exec(roleDDL); err != nil {
-		if strings.Contains(err.Error(), "Error 1060") {
-			log.Printf("[mysql] role column already exists (this is OK)")
-		} else {
-			log.Printf("[mysql] WARNING: role column migration failed: %v", err)
-		}
-	}
-
 	// 添加 is_disabled 列用于禁用用户（尽力而为的迁移）。
 	disabledDDL := `ALTER TABLE users ADD COLUMN is_disabled TINYINT NOT NULL DEFAULT 0`
 	if _, err := s.db.Exec(disabledDDL); err != nil {
@@ -382,18 +381,15 @@ func (s *MySQLStore) migrateProfile() error {
 		skipped []uint16
 	}{
 		{"ALTER TABLE users CHANGE COLUMN username nickname VARCHAR(128) NOT NULL", []uint16{errBadField}},
-		{"ALTER TABLE users ADD COLUMN email VARCHAR(255) NULL", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD COLUMN avatar_file_id BIGINT NOT NULL DEFAULT 0", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD COLUMN updated_at BIGINT NOT NULL DEFAULT 0", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD INDEX idx_nickname (nickname)", []uint16{errDupKeyName}},
 		{"ALTER TABLE files ADD COLUMN is_avatar TINYINT NOT NULL DEFAULT 0", []uint16{errDupFieldName}},
-		{"ALTER TABLE users ADD COLUMN must_change_password TINYINT NOT NULL DEFAULT 0", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD COLUMN signature VARCHAR(255) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
 		{"ALTER TABLE group_members ADD COLUMN alias VARCHAR(128) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD COLUMN external_id VARCHAR(128) NULL", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD COLUMN token_version BIGINT NOT NULL DEFAULT 0", []uint16{errDupFieldName}},
 		{"ALTER TABLE users ADD COLUMN app_id VARCHAR(64) NOT NULL DEFAULT 'app_goim_official'", []uint16{errDupFieldName}},
-		{"ALTER TABLE users MODIFY COLUMN password_hash VARCHAR(256) NOT NULL DEFAULT ''", nil},
 		{"ALTER TABLE users ADD INDEX idx_users_app_created (app_id, created_at)", []uint16{errDupKeyName}},
 		// P1 业务表多应用租户列
 		{"ALTER TABLE `groups` ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT ''", []uint16{errDupFieldName}},
@@ -420,12 +416,17 @@ func (s *MySQLStore) migrateProfile() error {
 	if _, err := s.db.Exec("UPDATE users SET app_id = 'app_goim_official' WHERE app_id = '' OR app_id = 'app_default'"); err != nil {
 		return fmt.Errorf("backfill default users.app_id: %w", err)
 	}
-	// 2. 将存量 users 表中的本地登录凭据幂等迁移至 user_credentials（不覆盖已存在的凭据行）。
+	// 2. 若 users 表仍残留旧凭据列，先将数据幂等迁移至 user_credentials，再彻底删除废弃列。
 	if _, err := s.db.Exec(`INSERT IGNORE INTO user_credentials (uid, app_id, email, password_hash, role, must_change_password, created_at, updated_at)
 		SELECT uid, app_id, email, password_hash, role, must_change_password, created_at, updated_at
 		FROM users
-		WHERE (email IS NOT NULL AND email <> '') OR password_hash <> '' OR role <> 'user'`); err != nil {
+		WHERE (email IS NOT NULL AND email <> '') OR password_hash <> '' OR role <> 'user'`); err != nil && !isMySQLError(err, errBadField) {
 		return fmt.Errorf("migrate user_credentials: %w", err)
+	}
+	for _, col := range []string{"email", "password_hash", "role", "must_change_password"} {
+		if _, err := s.db.Exec("ALTER TABLE users DROP COLUMN " + col); err != nil && !isMySQLError(err, errCantDropKey) {
+			return fmt.Errorf("drop legacy users.%s: %w", col, err)
+		}
 	}
 	// 3. 回填 groups / messages / files 存量记录的 app_id。
 	if _, err := s.db.Exec("UPDATE `groups` SET app_id = SUBSTRING(owner_uid, 5) WHERE app_id = '' AND owner_uid LIKE 'sys:%'"); err != nil {
