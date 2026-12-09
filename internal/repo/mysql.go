@@ -367,11 +367,11 @@ func (s *MySQLStore) migrateProfile() error {
 			return fmt.Errorf("%s: %w", step.ddl, err)
 		}
 	}
-	// 补齐存量用户的 app_id：带 <app_id>:<ext> 前缀的按前缀归属，其余归属官方默认应用。
-	if _, err := s.db.Exec("UPDATE users SET app_id = SUBSTRING_INDEX(external_id, ':', 1) WHERE app_id = '' AND external_id IS NOT NULL AND external_id LIKE '%:%'"); err != nil {
+	// 补齐存量用户的 app_id：带 <app_id>:<ext> 前缀的按前缀归属，其余（含早期 app_default）归属官方默认应用。
+	if _, err := s.db.Exec("UPDATE users SET app_id = SUBSTRING_INDEX(external_id, ':', 1) WHERE (app_id = '' OR app_id = 'app_default') AND external_id IS NOT NULL AND external_id LIKE '%:%'"); err != nil {
 		return fmt.Errorf("backfill users.app_id from external_id: %w", err)
 	}
-	if _, err := s.db.Exec("UPDATE users SET app_id = 'app_goim_official' WHERE app_id = ''"); err != nil {
+	if _, err := s.db.Exec("UPDATE users SET app_id = 'app_goim_official' WHERE app_id = '' OR app_id = 'app_default'"); err != nil {
 		return fmt.Errorf("backfill default users.app_id: %w", err)
 	}
 	return nil
