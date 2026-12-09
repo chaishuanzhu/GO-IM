@@ -36,6 +36,7 @@ docker-compose.override.yml
 # Build output
 stickers-dist/
 .tmp/
+web/console/node_modules/
 
 # Deployment generated files
 deploy/nginx.prod.generated.conf
@@ -44,3 +45,4 @@ configs/config.prod.generated.json
 
 # Logs
 *.log
+web/console/tsconfig.tsbuildinfo

@@ -21,6 +21,8 @@ type Claims struct {
 	UID      string `json:"uid"`
 	Nickname string `json:"nickname"`
 	Role     string `json:"role"` // "user" 或 "admin"
+	// AppID 绑定该会话令牌所属的应用 ID；多应用模式下用于防止跨应用越权。
+	AppID string `json:"app_id,omitempty"`
 	// Ver 是签发时用户的令牌版本；吊销会递增用户版本，低于当前版本的令牌失效。
 	Ver int64 `json:"ver,omitempty"`
 	jwtlib.RegisteredClaims
@@ -47,6 +49,11 @@ func (m *Manager) Generate(uid, nickname, role string) (string, error) {
 
 // GenerateVersioned 创建带令牌版本的 JWT；ttl <= 0 时使用默认有效期。
 func (m *Manager) GenerateVersioned(uid, nickname, role string, ver int64, ttl time.Duration) (string, error) {
+	return m.GenerateForApp(uid, nickname, role, "", ver, ttl)
+}
+
+// GenerateForApp 创建绑定 app_id 与令牌版本的 JWT；ttl <= 0 时使用默认有效期。
+func (m *Manager) GenerateForApp(uid, nickname, role, appID string, ver int64, ttl time.Duration) (string, error) {
 	if ttl <= 0 {
 		ttl = m.expiration
 	}
@@ -54,6 +61,7 @@ func (m *Manager) GenerateVersioned(uid, nickname, role string, ver int64, ttl t
 		UID:      uid,
 		Nickname: nickname,
 		Role:     role,
+		AppID:    appID,
 		Ver:      ver,
 		RegisteredClaims: jwtlib.RegisteredClaims{
 			ExpiresAt: jwtlib.NewNumericDate(time.Now().Add(ttl)),

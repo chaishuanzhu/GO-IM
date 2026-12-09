@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/im/api/proto"
+	"github.com/im/internal/appauth"
 	"github.com/im/internal/gateway"
 	"github.com/im/internal/moderation"
 	"github.com/im/internal/pkg/jwt"
@@ -67,6 +68,7 @@ type AvatarFiles interface {
 // Deps 是 API 的依赖。Moderation、Files 可为 nil（举报接口不可用 / 导入时不能设置头像）。
 type Deps struct {
 	Apps        *Registry
+	AppAuth     *appauth.Engine // 可选：多应用动态 API Key & HMAC 校验引擎
 	Nonces      NonceStore
 	Users       UserStore
 	Groups      gateway.GroupStore
@@ -80,6 +82,7 @@ type Deps struct {
 // API 处理 /server/v1/*。
 type API struct {
 	apps        *Registry
+	appAuth     *appauth.Engine
 	nonces      NonceStore
 	users       UserStore
 	groups      gateway.GroupStore
@@ -97,7 +100,7 @@ type handlerFunc func(ctx context.Context, app *App, body []byte) (any, error)
 // New 创建 API。
 func New(d Deps) *API {
 	a := &API{
-		apps: d.Apps, nonces: d.Nonces, users: d.Users, groups: d.Groups,
+		apps: d.Apps, appAuth: d.AppAuth, nonces: d.Nonces, users: d.Users, groups: d.Groups,
 		accounts: d.Accounts, messenger: d.Messenger, moderation: d.Moderation, files: d.Files,
 		maxTokenTTL: d.MaxTokenTTL, now: time.Now,
 	}

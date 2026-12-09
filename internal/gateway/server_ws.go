@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/im/api/proto"
 	"github.com/im/configs"
+	"github.com/im/internal/appauth"
 	pb "google.golang.org/protobuf/proto"
 )
 
@@ -28,6 +29,18 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	blocked := s.claimsBlocked(r.Context(), claims)
+	reqAppID, reqPlat, reqPkg := appauth.ExtractClientIdentity(r)
+	effectiveAppID := reqAppID
+	if effectiveAppID == "" {
+		effectiveAppID = claims.AppID
+	}
+	if blocked == "" && s.appAuth != nil && s.appAuth.Mode() != appauth.ModeOff {
+		if claims.AppID != "" && reqAppID != "" && claims.AppID != reqAppID {
+			blocked = appauth.ErrAppMismatch.Error()
+		} else if _, err := s.appAuth.VerifyClient(r.Context(), effectiveAppID, reqPlat, reqPkg, "client.ws"); err != nil {
+			blocked = err.Error()
+		}
+	}
 
 	conn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -52,6 +65,7 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 	transport := newWsTransport(conn)
 	client := NewClient(claims.UID, claims.Nickname, transport, s.clients, s.connCfg.SendBufSize)
 	client.SetDevice(r.URL.Query().Get("device_id"), r.URL.Query().Get("platform"))
+	client.SetAppID(effectiveAppID)
 	s.clients.Register(connCtx, client)
 
 	log.Printf("[server] client connected uid=%s nickname=%s device=%s platform=%s",

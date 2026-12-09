@@ -2248,6 +2248,28 @@ paths:
         "404": { $ref: "#/components/responses/ServerError" }
         "503": { $ref: "#/components/responses/ServerError" }
 
+  /console/v1/{path}:
+    get:
+      tags: [Admin]
+      summary: 多应用管理后台 API（总览、开发者、应用、包名白名单、API Key、应用内 IM 用户与审计）
+      parameters:
+        - name: path
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Admin]
+      summary: 多应用管理后台写操作与认证（登录、改密、新建资源、握手模拟）
+      parameters:
+        - name: path
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: OK }
+
 components:
   securitySchemes:
     uid:

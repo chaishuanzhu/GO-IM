@@ -16,6 +16,8 @@ import (
 
 	"github.com/im/api/openapi"
 	"github.com/im/configs"
+	"github.com/im/internal/appauth"
+	"github.com/im/internal/console"
 	"github.com/im/internal/gateway"
 	"github.com/im/internal/moderation"
 	"github.com/im/internal/mq"
@@ -26,6 +28,7 @@ import (
 	"github.com/im/internal/repo"
 	"github.com/im/internal/serverapi"
 	"github.com/im/internal/webhook"
+	consoleui "github.com/im/web/console"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
 )
@@ -48,7 +51,9 @@ type App struct {
 	metrics       *observability.Metrics  // Prometheus 指标记录器
 	serverAPI     *serverapi.API          // 未配置 server_api.apps 时为 nil
 	serverApps    *serverapi.Registry
-	webhooks      *webhook.Publisher // 没有接入方配置 webhook_url 时为 nil
+	appAuth       *appauth.Engine            // 多应用双通道准入校验引擎
+	consoleAPI    *console.API               // 多应用管理后台 API（/console/v1/*）
+	webhooks      *webhook.Publisher         // 没有接入方配置 webhook_url 时为 nil
 	webhookDisp   *webhook.Dispatcher
 	grpcHandler   *gateway.GrpcGatewayServer // 多网关禁用时为 nil；用于挂接推送 Offline hook
 	pushCancel    context.CancelFunc         // 推送 Dispatcher 取消
@@ -390,7 +395,67 @@ func NewApp(cfg *configs.Config) (*App, error) {
 	}
 
 	// --- 接入方服务端 API(/server/v1/*) ---
-	serverAPI, serverApps, err := setupServerAPI(cfg, mysqlStore, rdb, groupStore, server, router, modSvc)
+	// --- 多应用双通道准入校验与管理后台（/console/v1/*） ---
+	var appAuthStore appauth.Store
+	if mysqlStore != nil {
+		var sErr error
+		appAuthStore, sErr = appauth.NewMySQLStore(mysqlStore.DB(), appauth.NewSecretBox(cfg.Gateway.Console.MasterKey))
+		if sErr != nil {
+			return nil, fmt.Errorf("init appauth mysql store: %w", sErr)
+		}
+	} else {
+		appAuthStore = appauth.NewMemoryStore()
+	}
+	appAuthEng := appauth.NewEngine(appAuthStore, cfg.Gateway.AppAuth.Mode, rdb)
+	appAuthEng.SetKickAppHook(func(appID string) {
+		n := hub.KickByApp(appID, "app disabled")
+		if n > 0 {
+			log.Printf("[appauth] kicked %d local connection(s) for disabled app %s", n, appID)
+		}
+	})
+	server.SetAppAuth(appAuthEng)
+
+	var consoleAPI *console.API
+	if cfg.Gateway.Console.Enabled {
+		cSecret := cfg.Gateway.Console.JWTSecret
+		if cSecret == "" {
+			cSecret = cfg.JWT.Secret + ":console"
+		}
+		var imUserSvc console.ImUserService
+		if mysqlStore != nil {
+			imUserSvc = &console.GatewayUserAdapter{
+				Users: mysqlStore,
+				IsOnline: func(ctx context.Context, uid string) bool {
+					return hub.IsOnline(ctx, uid)
+				},
+				OnlineCount: func(ctx context.Context) int {
+					return hub.Count(ctx)
+				},
+				SetDisabled:  server.SetAccountDisabled,
+				RevokeTokens: server.RevokeTokens,
+			}
+		}
+		consoleAPI = console.New(console.Deps{
+			Engine:    appAuthEng,
+			JWTSecret: cSecret,
+			ImUsers:   imUserSvc,
+		})
+		adminEmail := cfg.Gateway.Console.SuperAdminEmail
+		if adminEmail == "" {
+			adminEmail = cfg.AdminEmail
+		}
+		bootCtx, bootCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if _, bErr := consoleAPI.Bootstrap(bootCtx, console.BootstrapOptions{
+			SuperAdminEmail: adminEmail,
+			DefaultAppID:    cfg.Gateway.Console.DefaultAppID,
+			DevMode:         cfg.Gateway.Auth.DevMode,
+		}); bErr != nil {
+			log.Printf("[console] WARNING: bootstrap failed: %v", bErr)
+		}
+		bootCancel()
+	}
+
+	serverAPI, serverApps, err := setupServerAPI(cfg, mysqlStore, rdb, groupStore, server, router, modSvc, appAuthEng)
 	if err != nil {
 		return nil, fmt.Errorf("server api: %w", err)
 	}
@@ -576,6 +641,8 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		metrics:       metrics,
 		serverAPI:     serverAPI,
 		serverApps:    serverApps,
+		appAuth:       appAuthEng,
+		consoleAPI:    consoleAPI,
 		webhooks:      webhooks,
 		webhookDisp:   webhookDispatcher,
 		grpcHandler:   grpcGW,
@@ -793,12 +860,23 @@ func (app *App) Run(ctx context.Context) error {
 		app.webhookDisp.Start(ctx)
 	}
 
-	// 接入方业务后端调用的服务端 API(app_id + HMAC 签名)。
+	// 接入方业务后端调用的服务端 API(app_id + HMAC / API Key)。
 	if app.serverAPI != nil {
 		for _, route := range app.serverAPI.Routes() {
 			mux.Handle(route, app.serverAPI)
 		}
-		app.serverApps.StartRefresh(ctx)
+		if app.serverApps != nil {
+			app.serverApps.StartRefresh(ctx)
+		}
+	}
+
+	// 多应用管理后台 API(/console/v1/*)与双通道校验缓存同步。
+	if app.appAuth != nil {
+		app.appAuth.StartSync(ctx, time.Duration(app.Config.Gateway.AppAuth.RefreshInterval))
+	}
+	if app.consoleAPI != nil {
+		mux.Handle("/console/v1/", app.consoleAPI)
+		mux.Handle("/console/", consoleui.Handler("/console/"))
 	}
 
 	// 管理员监控与管理端点。

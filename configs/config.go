@@ -77,6 +77,8 @@ type GatewayConfig struct {
 	ObjectStorage ObjectStorageConfig `json:"object_storage"` // 用于文件/图片消息的 S3 兼容存储（RustFS）
 	ServerAPI     ServerAPIConfig     `json:"server_api"`     // 接入方后端调用的服务端 API（/server/v1/*）与 webhook
 	Push          PushConfig          `json:"push"`           // 离线消息 FCM / APNs（自有客户端）
+	Console       ConsoleConfig       `json:"console"`        // 多应用管理后台（/console/v1/* 与 /console/ SPA）
+	AppAuth       AppAuthConfig       `json:"app_auth"`       // 双通道准入校验（客户端 AppID+包名，服务端 AppID+APIKey）
 
 	// 运行参数（之前为硬编码常量）。
 	RecallWindowMs        int64    `json:"recall_window_ms"`        // 消息撤回时间窗口（毫秒），默认 120000
@@ -350,6 +352,14 @@ func Default() *Config {
 				DebounceSec: 30,
 				RatePerMin:  60,
 			},
+			Console: ConsoleConfig{
+				Enabled:      true,
+				DefaultAppID: "app_goim_official",
+			},
+			AppAuth: AppAuthConfig{
+				Mode:            "off",
+				RefreshInterval: Duration(15 * time.Second),
+			},
 
 			// 运行参数。
 			RecallWindowMs:        120_000,
@@ -403,8 +413,30 @@ func Load(path string) (*Config, error) {
 	if pw := os.Getenv("GOIM_MAIL_PASSWORD"); pw != "" {
 		cfg.Gateway.Mail.Password = pw
 	}
+	if mk := os.Getenv("GOIM_CONSOLE_MASTER_KEY"); mk != "" {
+		cfg.Gateway.Console.MasterKey = mk
+	}
+	if cs := os.Getenv("GOIM_CONSOLE_JWT_SECRET"); cs != "" {
+		cfg.Gateway.Console.JWTSecret = cs
+	}
 	applyServerAPIEnv(&cfg.Gateway.ServerAPI)
 	return cfg, nil
+}
+
+// ConsoleConfig 保存多应用管理后台配置（/console/v1/* 与 /console/ 静态前端）。
+type ConsoleConfig struct {
+	Enabled         bool   `json:"enabled"`           // 默认 true
+	JWTSecret       string `json:"jwt_secret"`        // 后台独立 JWT 密钥；为空时由 jwt.secret 派生
+	SuperAdminEmail string `json:"super_admin_email"` // 首次启动自动创建超管账号；为空时复用顶层 admin_email
+	MasterKey       string `json:"master_key"`        // 加密存储 API Key / Webhook Secret 的主密钥（建议用 GOIM_CONSOLE_MASTER_KEY）
+	DefaultAppID    string `json:"default_app_id"`    // 自动初始化的默认官方应用 ID，默认 "app_goim_official"
+}
+
+// AppAuthConfig 保存多应用双通道准入校验配置。
+type AppAuthConfig struct {
+	// Mode 控制客户端 AppID+包名校验行为："off"（关闭，默认兼容旧部署）、"warn"（仅记录审计日志）、"enforce"（严格拒绝）。
+	Mode            string   `json:"mode"`
+	RefreshInterval Duration `json:"refresh_interval"` // 内存快照兜底刷新周期，默认 "15s"
 }
 
 // envID 把 ID 转成环境变量名片段：大写，非字母数字换成 _。

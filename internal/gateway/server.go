@@ -17,6 +17,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/im/api/proto"
 	"github.com/im/configs"
+	"github.com/im/internal/appauth"
 	"github.com/im/internal/moderation"
 	"github.com/im/internal/pkg/jwt"
 	"github.com/im/internal/pkg/snowflake"
@@ -71,6 +72,9 @@ type Server struct {
 	// 账号状态缓存与跨网关踢下线(nil = 只踢本节点)。
 	accounts accountCache
 	peers    PeerBroadcaster
+
+	// 多应用双通道准入校验引擎(nil = 关闭校验)。
+	appAuth *appauth.Engine
 
 	// WebSocket
 	upgrader websocket.Upgrader
@@ -249,7 +253,40 @@ func (s *Server) authenticateRequest(w http.ResponseWriter, r *http.Request) *jw
 		http.Error(w, reason, http.StatusUnauthorized)
 		return nil
 	}
+	if s.appAuth != nil && s.appAuth.Mode() != appauth.ModeOff {
+		reqAppID, plat, pkg := appauth.ExtractClientIdentity(r)
+		if claims.AppID != "" && reqAppID != "" && claims.AppID != reqAppID {
+			http.Error(w, appauth.ErrAppMismatch.Error(), http.StatusForbidden)
+			return nil
+		}
+		effectiveAppID := reqAppID
+		if effectiveAppID == "" {
+			effectiveAppID = claims.AppID
+		}
+		if _, err := s.appAuth.VerifyClient(r.Context(), effectiveAppID, plat, pkg, "http.api"); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return nil
+		}
+	}
 	return claims
+}
+
+// SetAppAuth 绑定多应用准入校验引擎。
+func (s *Server) SetAppAuth(e *appauth.Engine) {
+	s.appAuth = e
+}
+
+// checkClientApp 在登录/注册等未持 Token 入口校验客户端 AppID + 平台包名。
+func (s *Server) checkClientApp(w http.ResponseWriter, r *http.Request, source string) (string, bool) {
+	appID, plat, pkg := appauth.ExtractClientIdentity(r)
+	if s.appAuth == nil || s.appAuth.Mode() == appauth.ModeOff {
+		return appID, true
+	}
+	if _, err := s.appAuth.VerifyClient(r.Context(), appID, plat, pkg, source); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return "", false
+	}
+	return appID, true
 }
 
 // adminAuth 认证请求并检查用户是否为管理员。

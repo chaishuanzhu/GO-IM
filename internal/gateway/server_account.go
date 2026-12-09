@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/im/internal/appauth"
 	"github.com/im/internal/repo"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -139,6 +140,16 @@ func (s *Server) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "registration closed", http.StatusForbidden)
 		return
 	}
+	appID, ok := s.checkClientApp(w, r, "client.register")
+	if !ok {
+		return
+	}
+	if s.appAuth != nil && appID != "" && s.appAuth.Mode() == appauth.ModeEnforce {
+		if app := s.appAuth.GetApp(appID); app != nil && !app.AllowClientRegister {
+			http.Error(w, "client registration disabled for this app", http.StatusForbidden)
+			return
+		}
+	}
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form data", http.StatusBadRequest)
 		return
@@ -248,6 +259,10 @@ func (s *Server) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	appID, ok := s.checkClientApp(w, r, "client.login")
+	if !ok {
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form data", http.StatusBadRequest)
 		return
@@ -270,7 +285,7 @@ func (s *Server) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "password required", http.StatusUnauthorized)
 			return
 		}
-		s.devLogin(w, r, account)
+		s.devLogin(w, r, account, appID)
 		return
 	}
 
@@ -295,11 +310,11 @@ func (s *Server) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	if s.authCfg.DevMode && r.FormValue("role") == "admin" {
 		u.Role = "admin"
 	}
-	s.writeLoginResponse(w, u)
+	s.writeLoginResponseForApp(w, u, appID)
 }
 
 // devLogin 是开发模式的免密登录：已存在的用户沿用其资料，否则以 uid 作为昵称。
-func (s *Server) devLogin(w http.ResponseWriter, r *http.Request, uid string) {
+func (s *Server) devLogin(w http.ResponseWriter, r *http.Request, uid, appID string) {
 	u := &repo.User{UID: uid, Role: "user"}
 	if s.userStore != nil {
 		if found, err := s.lookupAccount(r.Context(), uid); err == nil && found != nil {
@@ -318,7 +333,7 @@ func (s *Server) devLogin(w http.ResponseWriter, r *http.Request, uid string) {
 	if r.FormValue("role") == "admin" {
 		u.Role = "admin"
 	}
-	s.writeLoginResponse(w, u)
+	s.writeLoginResponseForApp(w, u, appID)
 }
 
 func (s *Server) lookupAccount(ctx context.Context, account string) (*repo.User, error) {
@@ -334,6 +349,10 @@ func (s *Server) lookupAccount(ctx context.Context, account string) (*repo.User,
 
 // writeLoginResponse 签发 JWT 并返回登录结果；username 字段为旧客户端保留。
 func (s *Server) writeLoginResponse(w http.ResponseWriter, u *repo.User) {
+	s.writeLoginResponseForApp(w, u, "")
+}
+
+func (s *Server) writeLoginResponseForApp(w http.ResponseWriter, u *repo.User, appID string) {
 	role := u.Role
 	if role == "" {
 		role = "user"
@@ -341,7 +360,7 @@ func (s *Server) writeLoginResponse(w http.ResponseWriter, u *repo.User) {
 	if s.adminUIDs[u.UID] {
 		role = "admin"
 	}
-	token, err := s.jwtMgr.GenerateVersioned(u.UID, u.Nickname, role, u.TokenVersion, 0)
+	token, err := s.jwtMgr.GenerateForApp(u.UID, u.Nickname, role, appID, u.TokenVersion, 0)
 	if err != nil {
 		http.Error(w, "generate token: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -353,6 +372,7 @@ func (s *Server) writeLoginResponse(w http.ResponseWriter, u *repo.User) {
 		"email":      u.Email,
 		"avatar_url": avatarURL(u.AvatarFileID),
 		"role":       role,
+		"app_id":     appID,
 		"token":      token,
 		// 为 true 时客户端须先调用 /change-password 再进入应用
 		"must_change_password": u.MustChangePassword,
