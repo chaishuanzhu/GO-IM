@@ -694,6 +694,9 @@ func (s *Server) HandleUserSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]interface{}, 0, len(users))
 	for _, u := range users {
+		if !s.router.sameTenant(r.Context(), claims.UID, u.UID) {
+			continue
+		}
 		out = append(out, publicProfile(u))
 	}
 	writeJSON(w, map[string]interface{}{"users": out})

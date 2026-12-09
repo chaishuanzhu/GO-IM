@@ -49,6 +49,7 @@ type Router struct {
 	// 好友关系管理(nil = 好友系统禁用)。
 	friendStore repo.FriendStore // MySQL 禁用时为 nil
 	userStore   repo.UserStore   // MySQL 禁用时为 nil
+	tenants     *tenantGuard     // 多应用（租户）隔离校验
 
 	// 文件元数据与会话引用(nil = 不校验文件消息)。
 	fileStore repo.FileStore
@@ -165,9 +166,18 @@ func (r *Router) SetFriendStore(fs repo.FriendStore) {
 	r.friendStore = fs
 }
 
-// SetUserStore 让推送（如好友请求）携带用户最新的昵称与头像。
+// SetUserStore 让推送（如好友请求）携带用户最新的昵称与头像，并启用多应用租户隔离校验。
 func (r *Router) SetUserStore(us repo.UserStore) {
 	r.userStore = us
+	if us != nil {
+		r.tenants = newTenantGuard(us)
+	} else {
+		r.tenants = nil
+	}
+}
+
+func (r *Router) sameTenant(ctx context.Context, uidA, uidB string) bool {
+	return r.tenants.SameApp(ctx, uidA, uidB)
 }
 
 // BlockChecker 报告 owner 是否屏蔽了 target。
@@ -809,6 +819,20 @@ func (r *Router) handleChat(ctx context.Context, sender *Client, msg *proto.Mess
 	// --- 校验 ---
 	if err := msg.Validate(); err != nil {
 		log.Printf("[router] invalid message from %s: %v", sender.UID, err)
+		return
+	}
+
+	// --- 多应用租户隔离（单聊禁止跨应用发消息） ---
+	if msg.ChatType == proto.ChatTypeSingle && !r.sameTenant(ctx, sender.UID, msg.To) {
+		if msg.NeedAck {
+			sender.Send(&proto.Message{
+				Cmd:       proto.CmdAck,
+				Seq:       msg.Seq,
+				To:        sender.UID,
+				Content:   `{"error":"cross-app forbidden"}`,
+				Timestamp: time.Now().UnixMilli(),
+			})
+		}
 		return
 	}
 

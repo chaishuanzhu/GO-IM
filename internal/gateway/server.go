@@ -458,6 +458,10 @@ func (s *Server) HandleGroupInvite(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot invite yourself", http.StatusBadRequest)
 		return
 	}
+	if !s.router.sameTenant(r.Context(), claims.UID, targetUID) {
+		http.Error(w, "cross-app invite forbidden", http.StatusForbidden)
+		return
+	}
 
 	// 只有群主可以邀请成员。
 	g, err := s.groupStore.Get(r.Context(), groupID)
@@ -881,6 +885,10 @@ func (s *Server) HandleFriendRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	if claims.UID == toUID {
 		http.Error(w, "cannot friend yourself", http.StatusBadRequest)
+		return
+	}
+	if !s.router.sameTenant(r.Context(), claims.UID, toUID) {
+		http.Error(w, "cross-app friend request forbidden", http.StatusForbidden)
 		return
 	}
 
