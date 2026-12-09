@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	stdhtml "html"
 	"log"
 	"mime"
 	"net"
@@ -114,6 +115,11 @@ func (m *SMTPMailer) Send(ctx context.Context, to, subject, text, html string) e
 
 // buildMessage 生成 multipart/alternative 邮件，标题与正文均以 UTF-8 编码。
 func buildMessage(from *mail.Address, to, subject, text, html string) []byte {
+	if strings.TrimSpace(html) == "" && text != "" {
+		html = `<div style="font-family:sans-serif;line-height:1.6">` +
+			strings.ReplaceAll(stdhtml.EscapeString(text), "\n", "<br>") +
+			`</div>`
+	}
 	boundary := randomHex(12)
 	var b bytes.Buffer
 	header := func(k, v string) { fmt.Fprintf(&b, "%s: %s\r\n", k, v) }
