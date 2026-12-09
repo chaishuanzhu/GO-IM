@@ -424,7 +424,9 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		var imUserSvc console.ImUserService
 		if mysqlStore != nil {
 			imUserSvc = &console.GatewayUserAdapter{
-				Users: mysqlStore,
+				Users:        mysqlStore,
+				DB:           mysqlStore.DB(),
+				DefaultAppID: cfg.Gateway.Console.DefaultAppID,
 				IsOnline: func(ctx context.Context, uid string) bool {
 					return hub.IsOnline(ctx, uid)
 				},

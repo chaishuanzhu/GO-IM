@@ -2,6 +2,7 @@ package console
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -989,6 +990,8 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 // GatewayUserAdapter 把现有的 repo.ExternalUserStore + gateway.Server 账号控制适配为 ImUserService。
 type GatewayUserAdapter struct {
 	Users         repo.ExternalUserStore
+	DB            *sql.DB
+	DefaultAppID  string
 	IsOnline      func(ctx context.Context, uid string) bool
 	OnlineCount   func(ctx context.Context) int
 	SetDisabled   func(ctx context.Context, uid string, disabled bool) error
@@ -1009,7 +1012,82 @@ func (g *GatewayUserAdapter) ListAppUsers(ctx context.Context, appID, query stri
 		}
 		return users, total, nil
 	}
-	return []ImUserView{}, 0, nil
+	if g.DB == nil {
+		return []ImUserView{}, 0, nil
+	}
+	return g.listFromDB(ctx, appID, query, limit, offset)
+}
+
+func (g *GatewayUserAdapter) listFromDB(ctx context.Context, appID, query string, limit, offset int) ([]ImUserView, int, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	defaultApp := strings.TrimSpace(g.DefaultAppID)
+	if defaultApp == "" {
+		defaultApp = "app_goim_official"
+	}
+
+	var conds []string
+	var args []any
+	prefix := appID + ":"
+	if appID == defaultApp {
+		// 官方默认应用包含直接注册的普通用户（external_id 为空）以及归属该应用的外部用户
+		conds = append(conds, "(external_id IS NULL OR external_id = '' OR external_id LIKE ?)")
+		args = append(args, prefix+"%")
+	} else {
+		conds = append(conds, "external_id LIKE ?")
+		args = append(args, prefix+"%")
+	}
+	if q := strings.TrimSpace(query); q != "" {
+		like := "%" + q + "%"
+		conds = append(conds, "(uid LIKE ? OR nickname LIKE ? OR COALESCE(email, '') LIKE ? OR COALESCE(external_id, '') LIKE ?)")
+		args = append(args, like, like, like, like)
+	}
+	where := " WHERE " + strings.Join(conds, " AND ")
+
+	var total int
+	if err := g.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM users"+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		return []ImUserView{}, 0, nil
+	}
+
+	qArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := g.DB.QueryContext(ctx,
+		"SELECT uid, nickname, COALESCE(email, ''), COALESCE(external_id, ''), is_disabled, token_version, created_at FROM users"+
+			where+" ORDER BY created_at DESC LIMIT ? OFFSET ?", qArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	out := make([]ImUserView, 0, limit)
+	for rows.Next() {
+		var u ImUserView
+		var email, extID string
+		var disabled int
+		if err := rows.Scan(&u.UID, &u.Nickname, &email, &extID, &disabled, &u.TokenVersion, &u.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		u.AppID = appID
+		u.Disabled = disabled != 0
+		if strings.HasPrefix(extID, prefix) {
+			u.ExternalID = strings.TrimPrefix(extID, prefix)
+		} else if extID != "" {
+			u.ExternalID = extID
+		} else if email != "" {
+			u.ExternalID = email
+		}
+		if g.IsOnline != nil {
+			u.Online = g.IsOnline(ctx, u.UID)
+		}
+		out = append(out, u)
+	}
+	return out, total, rows.Err()
 }
 
 func (g *GatewayUserAdapter) ImportAppUser(ctx context.Context, appID, externalID, nickname string) (*ImUserView, error) {
