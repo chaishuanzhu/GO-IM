@@ -357,7 +357,7 @@ func Default() *Config {
 				DefaultAppID: "app_goim_official",
 			},
 			AppAuth: AppAuthConfig{
-				Mode:            "off",
+				Mode:            "enforce",
 				RefreshInterval: Duration(15 * time.Second),
 			},
 
@@ -434,7 +434,7 @@ type ConsoleConfig struct {
 
 // AppAuthConfig 保存多应用双通道准入校验配置。
 type AppAuthConfig struct {
-	// Mode 控制客户端 AppID+包名校验行为："off"（关闭，默认兼容旧部署）、"warn"（仅记录审计日志）、"enforce"（严格拒绝）。
+	// Mode 控制客户端 AppID+包名校验行为："enforce"（默认，严格拒绝）、"warn"（仅记录审计日志）、"off"（关闭）。
 	Mode            string   `json:"mode"`
 	RefreshInterval Duration `json:"refresh_interval"` // 内存快照兜底刷新周期，默认 "15s"
 }

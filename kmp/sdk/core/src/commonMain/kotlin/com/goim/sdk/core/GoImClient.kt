@@ -1,7 +1,10 @@
 package com.goim.sdk.core
 
 import com.goim.kmp.common.PlatformContext
+import com.goim.kmp.common.clientPackageName
+import com.goim.kmp.common.devicePlatform
 import com.goim.kmp.model.User
+import com.goim.kmp.network.ClientAppIdentity
 import com.goim.kmp.network.GoImApi
 import com.goim.kmp.network.createHttpClient
 import com.goim.kmp.repository.AuthRepositoryImpl
@@ -81,7 +84,12 @@ class GoImClient private constructor(
             settings.setApiBaseUrl(config.serverUrl)
             settings.setPreferredTransport(config.transport)
 
-            val http = createHttpClient()
+            val appIdentity = ClientAppIdentity(
+                appId = config.appId.ifBlank { ClientAppIdentity.DEFAULT_APP_ID },
+                platform = config.platform.ifBlank { devicePlatform },
+                packageName = config.clientPackage.ifBlank { clientPackageName(context) },
+            )
+            val http = createHttpClient(appIdentity = appIdentity)
             val api = GoImApi(http) { settings.apiBaseUrl.value }
             val auth = AuthRepositoryImpl(api, SessionStore(createSecureStore(context), device))
             return GoImClient(SessionManager(context, directories, http, api, settings, auth))

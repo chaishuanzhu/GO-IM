@@ -13,6 +13,8 @@ data class GoImConfig(
     val transport: TransportKind = TransportKind.WEB_SOCKET,
     val deviceId: String = "",
     val platform: String = "",
+    val appId: String = "app_goim_official",
+    val clientPackage: String = "",
 )
 
 /**

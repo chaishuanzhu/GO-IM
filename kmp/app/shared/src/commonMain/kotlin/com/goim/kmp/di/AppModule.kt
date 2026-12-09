@@ -4,9 +4,11 @@ package com.goim.kmp.di
 
 import com.goim.kmp.common.LogBuffer
 import com.goim.kmp.common.PlatformContext
+import com.goim.kmp.common.clientPackageName
 import com.goim.kmp.domain.AuthRepository
 import com.goim.kmp.domain.LoginUseCase
 import com.goim.kmp.domain.ServerSettingsRepository
+import com.goim.kmp.network.ClientAppIdentity
 import com.goim.kmp.network.GoImApi
 import com.goim.kmp.network.createHttpClient
 import com.goim.kmp.push.PushCoordinator
@@ -31,7 +33,7 @@ fun appModule(context: PlatformContext) = module {
     single { DevicePreferencesStore(get<AppDirectories>().deviceJson) }
     single { createSecureStore(get()) }
     single { SessionStore(get(), get()) }
-    single { createHttpClient() }
+    single { createHttpClient(appIdentity = ClientAppIdentity(packageName = clientPackageName(get()))) }
     single<ServerSettingsRepository> { ServerSettingsRepositoryImpl(get()) }
     single {
         val settings = get<ServerSettingsRepository>()

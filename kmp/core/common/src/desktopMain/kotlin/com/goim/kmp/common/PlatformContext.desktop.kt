@@ -16,3 +16,6 @@ actual val devicePlatform: String
             else -> "desktop"
         }
     }
+
+actual fun clientPackageName(context: PlatformContext): String =
+    System.getProperty("goim.client.package")?.takeIf { it.isNotBlank() } ?: "com.goim.kmp.desktop"

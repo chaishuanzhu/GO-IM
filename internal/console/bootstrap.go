@@ -103,6 +103,13 @@ func (a *API) Bootstrap(ctx context.Context, opt BootstrapOptions) (initialPassw
 		})
 		_ = a.store.AddClientIdentity(ctx, &appauth.ClientIdentity{
 			AppID:      defaultAppID,
+			Platform:   "ipados",
+			Identifier: "com.goim.kmp",
+			Remark:     "GO-IM Official iPadOS",
+			Enabled:    true,
+		})
+		_ = a.store.AddClientIdentity(ctx, &appauth.ClientIdentity{
+			AppID:      defaultAppID,
 			Platform:   "android",
 			Identifier: "com.goim.kmp",
 			Remark:     "GO-IM Official Android",
@@ -113,6 +120,20 @@ func (a *API) Bootstrap(ctx context.Context, opt BootstrapOptions) (initialPassw
 			Platform:   "macos",
 			Identifier: "com.goim.kmp.desktop",
 			Remark:     "GO-IM Official macOS",
+			Enabled:    true,
+		})
+		_ = a.store.AddClientIdentity(ctx, &appauth.ClientIdentity{
+			AppID:      defaultAppID,
+			Platform:   "windows",
+			Identifier: "com.goim.kmp.desktop",
+			Remark:     "GO-IM Official Windows",
+			Enabled:    true,
+		})
+		_ = a.store.AddClientIdentity(ctx, &appauth.ClientIdentity{
+			AppID:      defaultAppID,
+			Platform:   "linux",
+			Identifier: "com.goim.kmp.desktop",
+			Remark:     "GO-IM Official Linux",
 			Enabled:    true,
 		})
 		a.engine.NotifyReload(ctx, defaultAppID)
