@@ -4,44 +4,36 @@ package com.goim.kmp.di
 
 import com.goim.kmp.common.LogBuffer
 import com.goim.kmp.common.PlatformContext
-import com.goim.kmp.common.clientPackageName
 import com.goim.kmp.domain.AuthRepository
 import com.goim.kmp.domain.LoginUseCase
 import com.goim.kmp.domain.ServerSettingsRepository
-import com.goim.kmp.network.ClientAppIdentity
-import com.goim.kmp.network.GoImApi
-import com.goim.kmp.network.createHttpClient
 import com.goim.kmp.push.PushCoordinator
 import com.goim.kmp.push.createPlatformPushBridge
-import com.goim.kmp.repository.AuthRepositoryImpl
-import com.goim.kmp.repository.ServerSettingsRepositoryImpl
-import com.goim.kmp.repository.SessionManager
-import com.goim.kmp.storage.AppDirectories
-import com.goim.kmp.storage.DevicePreferencesStore
-import com.goim.kmp.storage.SessionStore
-import com.goim.kmp.storage.createSecureStore
-import com.goim.kmp.storage.goimRootDirectory
+import com.goim.sdk.core.GoImClient
+import com.goim.sdk.core.GoImConfig
 import com.goim.sdk.core.PushBridge
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
 import org.koin.mp.KoinPlatform
 
-/** 设备级单例；用户级对象由 [SessionManager] 按会话创建与销毁。 */
+/**
+ * 设备级单例：官方客户端完全通过 [GoImClient.create] 接入 SDK，
+ * 与第三方接入方保持一致的初始化路径。
+ */
 fun appModule(context: PlatformContext) = module {
     single { context }
-    single { AppDirectories(goimRootDirectory(get())) }
-    single { DevicePreferencesStore(get<AppDirectories>().deviceJson) }
-    single { createSecureStore(get()) }
-    single { SessionStore(get(), get()) }
-    single { createHttpClient(appIdentity = ClientAppIdentity(packageName = clientPackageName(get()))) }
-    single<ServerSettingsRepository> { ServerSettingsRepositoryImpl(get()) }
     single {
-        val settings = get<ServerSettingsRepository>()
-        GoImApi(get()) { settings.apiBaseUrl.value }
+        GoImClient.create(
+            config = GoImConfig(serverUrl = ""),
+            context = get(),
+        )
     }
-    single<AuthRepository> { AuthRepositoryImpl(get(), get()) }
+    single { get<GoImClient>().httpClient }
+    single<ServerSettingsRepository> { get<GoImClient>().settings }
+    single { get<GoImClient>().api }
+    single<AuthRepository> { get<GoImClient>().auth }
     single { LoginUseCase(get()) }
-    single { SessionManager(get(), get(), get(), get(), get(), get()) }
+    single { get<GoImClient>().sessionManager }
     single<PushBridge> { createPlatformPushBridge() }
     single {
         val settings = get<ServerSettingsRepository>()
