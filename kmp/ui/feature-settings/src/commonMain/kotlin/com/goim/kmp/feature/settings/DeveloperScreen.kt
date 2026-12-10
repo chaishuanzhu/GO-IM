@@ -46,6 +46,7 @@ import co.touchlab.kermit.Severity
 import com.goim.kmp.common.LogEntry
 import com.goim.kmp.designsystem.EmptyState
 import com.goim.kmp.designsystem.SearchField
+import com.goim.kmp.designsystem.clearFocusOnTapOutside
 import com.goim.kmp.designsystem.GoImFormat
 import com.goim.kmp.designsystem.GoImIcons
 import com.goim.kmp.designsystem.SettingsRow
@@ -136,7 +137,7 @@ private fun LogPane(
     onQuery: (String) -> Unit,
     chips: @Composable () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().clearFocusOnTapOutside()) {
         SearchField(
             value = query,
             onValueChange = onQuery,

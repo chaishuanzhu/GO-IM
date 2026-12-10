@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/im/internal/appauth"
 	"github.com/im/internal/repo"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -71,8 +72,12 @@ func (s *Server) HandleEmailCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	appID := strings.TrimSpace(r.Header.Get("X-App-Id"))
+	if appID == "" {
+		appID = repo.DefaultAppID
+	}
 	ctx := r.Context()
-	existing, err := s.userStore.GetByEmail(ctx, email)
+	existing, err := s.userStore.GetByEmailInApp(ctx, appID, email)
 	if err != nil {
 		log.Printf("[server] email-code lookup: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -139,6 +144,16 @@ func (s *Server) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "registration closed", http.StatusForbidden)
 		return
 	}
+	appID, ok := s.checkClientApp(w, r, "client.register")
+	if !ok {
+		return
+	}
+	if s.appAuth != nil && appID != "" && s.appAuth.Mode() == appauth.ModeEnforce {
+		if app := s.appAuth.GetApp(appID); app != nil && !app.AllowClientRegister {
+			http.Error(w, "client registration disabled for this app", http.StatusForbidden)
+			return
+		}
+	}
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form data", http.StatusBadRequest)
 		return
@@ -178,6 +193,7 @@ func (s *Server) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		Email:        email,
 		PasswordHash: string(hash),
 		Role:         "user",
+		AppID:        appID,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
@@ -248,6 +264,10 @@ func (s *Server) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	appID, ok := s.checkClientApp(w, r, "client.login")
+	if !ok {
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form data", http.StatusBadRequest)
 		return
@@ -270,7 +290,7 @@ func (s *Server) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "password required", http.StatusUnauthorized)
 			return
 		}
-		s.devLogin(w, r, account)
+		s.devLogin(w, r, account, appID)
 		return
 	}
 
@@ -278,7 +298,7 @@ func (s *Server) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "user store not available", http.StatusServiceUnavailable)
 		return
 	}
-	u, err := s.lookupAccount(r.Context(), account)
+	u, err := s.lookupAccount(r.Context(), appID, account)
 	if err != nil {
 		log.Printf("[server] login lookup %q: %v", account, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -295,14 +315,14 @@ func (s *Server) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	if s.authCfg.DevMode && r.FormValue("role") == "admin" {
 		u.Role = "admin"
 	}
-	s.writeLoginResponse(w, u)
+	s.writeLoginResponseForApp(w, u, appID)
 }
 
 // devLogin 是开发模式的免密登录：已存在的用户沿用其资料，否则以 uid 作为昵称。
-func (s *Server) devLogin(w http.ResponseWriter, r *http.Request, uid string) {
+func (s *Server) devLogin(w http.ResponseWriter, r *http.Request, uid, appID string) {
 	u := &repo.User{UID: uid, Role: "user"}
 	if s.userStore != nil {
-		if found, err := s.lookupAccount(r.Context(), uid); err == nil && found != nil {
+		if found, err := s.lookupAccount(r.Context(), appID, uid); err == nil && found != nil {
 			u = found
 		}
 	}
@@ -318,22 +338,37 @@ func (s *Server) devLogin(w http.ResponseWriter, r *http.Request, uid string) {
 	if r.FormValue("role") == "admin" {
 		u.Role = "admin"
 	}
-	s.writeLoginResponse(w, u)
+	s.writeLoginResponseForApp(w, u, appID)
 }
 
-func (s *Server) lookupAccount(ctx context.Context, account string) (*repo.User, error) {
+func (s *Server) lookupAccount(ctx context.Context, appID, account string) (*repo.User, error) {
 	if strings.Contains(account, "@") {
 		email, ok := normalizeEmail(account)
 		if !ok {
 			return nil, nil
 		}
-		return s.userStore.GetByEmail(ctx, email)
+		if appID == "" {
+			appID = repo.DefaultAppID
+		}
+		return s.userStore.GetByEmailInApp(ctx, appID, email)
 	}
-	return s.userStore.GetByUID(ctx, account)
+	u, err := s.userStore.GetByUID(ctx, account)
+	if err != nil || u == nil {
+		return u, err
+	}
+	// 开启多应用鉴权且显式传入 appID 时，防止跨应用借用别的应用的 UID 登录。
+	if appID != "" && u.AppID != "" && u.AppID != appID {
+		return nil, nil
+	}
+	return u, nil
 }
 
 // writeLoginResponse 签发 JWT 并返回登录结果；username 字段为旧客户端保留。
 func (s *Server) writeLoginResponse(w http.ResponseWriter, u *repo.User) {
+	s.writeLoginResponseForApp(w, u, "")
+}
+
+func (s *Server) writeLoginResponseForApp(w http.ResponseWriter, u *repo.User, appID string) {
 	role := u.Role
 	if role == "" {
 		role = "user"
@@ -341,7 +376,7 @@ func (s *Server) writeLoginResponse(w http.ResponseWriter, u *repo.User) {
 	if s.adminUIDs[u.UID] {
 		role = "admin"
 	}
-	token, err := s.jwtMgr.GenerateVersioned(u.UID, u.Nickname, role, u.TokenVersion, 0)
+	token, err := s.jwtMgr.GenerateForApp(u.UID, u.Nickname, role, appID, u.TokenVersion, 0)
 	if err != nil {
 		http.Error(w, "generate token: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -353,6 +388,7 @@ func (s *Server) writeLoginResponse(w http.ResponseWriter, u *repo.User) {
 		"email":      u.Email,
 		"avatar_url": avatarURL(u.AvatarFileID),
 		"role":       role,
+		"app_id":     appID,
 		"token":      token,
 		// 为 true 时客户端须先调用 /change-password 再进入应用
 		"must_change_password": u.MustChangePassword,
@@ -389,7 +425,11 @@ func (s *Server) HandlePasswordReset(w http.ResponseWriter, r *http.Request) {
 		writeCodeError(w, err)
 		return
 	}
-	u, err := s.userStore.GetByEmail(ctx, email)
+	appID := strings.TrimSpace(r.Header.Get("X-App-Id"))
+	if appID == "" {
+		appID = repo.DefaultAppID
+	}
+	u, err := s.userStore.GetByEmailInApp(ctx, appID, email)
 	if err != nil || u == nil {
 		if err != nil {
 			log.Printf("[server] password reset lookup: %v", err)
@@ -481,7 +521,7 @@ func (s *Server) HandleProfile(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		if u == nil {
+		if u == nil || (s.router != nil && !s.router.sameTenant(ctx, claims.UID, u.UID)) {
 			http.Error(w, "user not found", http.StatusNotFound)
 			return
 		}
@@ -613,6 +653,9 @@ func (s *Server) HandleProfiles(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]interface{}, 0, len(users))
 	for _, u := range users {
+		if s.router != nil && !s.router.sameTenant(r.Context(), claims.UID, u.UID) {
+			continue
+		}
 		out = append(out, publicProfile(u))
 	}
 	writeJSON(w, map[string]interface{}{"users": out})
@@ -654,6 +697,9 @@ func (s *Server) HandleUserSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]interface{}, 0, len(users))
 	for _, u := range users {
+		if !s.router.sameTenant(r.Context(), claims.UID, u.UID) {
+			continue
+		}
 		out = append(out, publicProfile(u))
 	}
 	writeJSON(w, map[string]interface{}{"users": out})

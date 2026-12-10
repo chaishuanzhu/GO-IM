@@ -25,6 +25,7 @@ import (
 // 签名请求头，与服务端一致。
 const (
 	HeaderAppID     = "X-App-Id"
+	HeaderKeyID     = "X-Key-Id"
 	HeaderTimestamp = "X-Timestamp"
 	HeaderNonce     = "X-Nonce"
 	HeaderSignature = "X-Signature"
@@ -42,13 +43,14 @@ func Sign(secret, method, path, timestamp, nonce string, body []byte) string {
 type Client struct {
 	baseURL string
 	appID   string
+	keyID   string // 可选：指定多 Key 轮换时的 key_id
 	secret  string
 	// HTTP 默认超时 10 秒，可替换。
 	HTTP *http.Client
 	now  func() time.Time
 }
 
-// New 创建客户端，baseURL 为网关地址（如 https://im.example.com）。
+// New 创建 HMAC-SHA256 签名客户端，baseURL 为网关地址（如 https://im.example.com）。
 func New(baseURL, appID, secret string) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
@@ -57,6 +59,12 @@ func New(baseURL, appID, secret string) *Client {
 		HTTP:    &http.Client{Timeout: 10 * time.Second},
 		now:     time.Now,
 	}
+}
+
+// WithKeyID 指定 HMAC 签名对应的 Key ID（多 Key 并存轮换时推荐设置）。
+func (c *Client) WithKeyID(keyID string) *Client {
+	c.keyID = keyID
+	return c
 }
 
 // APIError 是服务端返回的非 2xx 响应。
@@ -89,10 +97,13 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 	if err != nil {
 		return err
 	}
-	ts := strconv.FormatInt(c.now().Unix(), 10)
-	n := nonce()
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(HeaderAppID, c.appID)
+	if c.keyID != "" {
+		req.Header.Set(HeaderKeyID, c.keyID)
+	}
+	ts := strconv.FormatInt(c.now().Unix(), 10)
+	n := nonce()
 	req.Header.Set(HeaderTimestamp, ts)
 	req.Header.Set(HeaderNonce, n)
 	req.Header.Set(HeaderSignature, Sign(c.secret, http.MethodPost, fullPath, ts, n, body))

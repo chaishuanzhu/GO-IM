@@ -43,7 +43,15 @@ func Login(baseURL, uid, username, password string) (token, returnedUID string, 
 		form.Set("password", password)
 	}
 
-	resp, err := http.Post(baseURL, "application/x-www-form-urlencoded", bytes.NewBufferString(form.Encode()))
+	req, err := http.NewRequest(http.MethodPost, baseURL, bytes.NewBufferString(form.Encode()))
+	if err != nil {
+		return "", "", fmt.Errorf("login request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-App-Id", "app_goim_official")
+	req.Header.Set("X-Client-Platform", "macos")
+	req.Header.Set("X-Client-Package", "com.goim.kmp.desktop")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "", "", fmt.Errorf("login http: %w", err)
 	}
@@ -81,9 +89,16 @@ func ConnectWS(wsURL, token string) (*WSClient, error) {
 	}
 	q := u.Query()
 	q.Set("token", token)
+	q.Set("app_id", "app_goim_official")
+	q.Set("platform", "macos")
+	q.Set("pkg", "com.goim.kmp.desktop")
 	u.RawQuery = q.Encode()
 
-	conn, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
+	header := http.Header{}
+	header.Set("X-App-Id", "app_goim_official")
+	header.Set("X-Client-Platform", "macos")
+	header.Set("X-Client-Package", "com.goim.kmp.desktop")
+	conn, _, err := websocket.DefaultDialer.Dial(u.String(), header)
 	if err != nil {
 		return nil, fmt.Errorf("ws connect: %w", err)
 	}

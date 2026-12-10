@@ -9,3 +9,6 @@ actual val platformDescription: String
 
 actual val devicePlatform: String
     get() = if (platform.UIKit.UIDevice.currentDevice.userInterfaceIdiom == platform.UIKit.UIUserInterfaceIdiomPad) "ipados" else "ios"
+
+actual fun clientPackageName(context: PlatformContext): String =
+    platform.Foundation.NSBundle.mainBundle.bundleIdentifier ?: "com.goim.kmp"

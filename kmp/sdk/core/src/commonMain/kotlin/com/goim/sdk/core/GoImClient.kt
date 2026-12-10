@@ -1,7 +1,10 @@
 package com.goim.sdk.core
 
 import com.goim.kmp.common.PlatformContext
+import com.goim.kmp.common.clientPackageName
+import com.goim.kmp.common.devicePlatform
 import com.goim.kmp.model.User
+import com.goim.kmp.network.ClientAppIdentity
 import com.goim.kmp.network.GoImApi
 import com.goim.kmp.network.createHttpClient
 import com.goim.kmp.repository.AuthRepositoryImpl
@@ -31,6 +34,11 @@ import kotlinx.coroutines.flow.stateIn
 @GoImSdkPreview
 class GoImClient private constructor(
     private val manager: SessionManager,
+    /** SDK 内部已注入应用身份头的 Ktor HttpClient，可供宿主图片加载器（如 Coil）复用。 */
+    val httpClient: io.ktor.client.HttpClient,
+    val settings: com.goim.kmp.domain.ServerSettingsRepository,
+    val auth: com.goim.kmp.domain.AuthRepository,
+    val api: GoImApi,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -78,13 +86,21 @@ class GoImClient private constructor(
                 device.update { it.copy(deviceId = config.deviceId) }
             }
             val settings = ServerSettingsRepositoryImpl(device)
-            settings.setApiBaseUrl(config.serverUrl)
+            if (config.serverUrl.isNotBlank()) {
+                settings.setApiBaseUrl(config.serverUrl)
+            }
             settings.setPreferredTransport(config.transport)
 
-            val http = createHttpClient()
+            val appIdentity = ClientAppIdentity(
+                appId = config.appId.ifBlank { ClientAppIdentity.DEFAULT_APP_ID },
+                platform = config.platform.ifBlank { devicePlatform },
+                packageName = config.clientPackage.ifBlank { clientPackageName(context) },
+            )
+            val http = createHttpClient(appIdentity = appIdentity)
             val api = GoImApi(http) { settings.apiBaseUrl.value }
             val auth = AuthRepositoryImpl(api, SessionStore(createSecureStore(context), device))
-            return GoImClient(SessionManager(context, directories, http, api, settings, auth))
+            val manager = SessionManager(context, directories, http, api, settings, auth)
+            return GoImClient(manager, http, settings, auth, api)
         }
     }
 }

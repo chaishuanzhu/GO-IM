@@ -24,8 +24,10 @@ data class SearchUiState(
     val query: String = "",
     val rows: List<SearchRow> = emptyList(),
     val searching: Boolean = false,
-    /** 已对当前关键词完成一次搜索（区分"未输入"与"无结果"）。 */
+    /** 已对某个关键词完成过一次搜索（区分"未输入"与"无结果"）。 */
     val searched: Boolean = false,
+    /** [rows] 对应的关键词（去空白）；与当前输入不一致时说明结果已过期、正在等待新结果。 */
+    val resultQuery: String = "",
     val isLocalFallback: Boolean = false,
     val error: String? = null,
 )
@@ -47,7 +49,20 @@ class SearchViewModel(
         }
     }
 
-    fun onQueryChange(value: String) = _state.update { it.copy(query = value) }
+    fun onQueryChange(value: String) = _state.update { s ->
+        val q = value.trim()
+        when {
+            // 清空：回到初始提示页
+            q.isEmpty() -> s.copy(
+                query = value, rows = emptyList(), searching = false, searched = false,
+                resultQuery = "", error = null, isLocalFallback = false,
+            )
+            // 退回到上一次已得到结果的关键词：结果仍然有效，无需等待
+            q == s.resultQuery -> s.copy(query = value, searching = false)
+            // 新关键词：立即进入"搜索中"，防抖期间不显示"未找到"或空白页
+            else -> s.copy(query = value, searching = true, error = null)
+        }
+    }
 
     /** 回车立即搜索（跳过防抖）。 */
     fun submit() {
@@ -57,7 +72,7 @@ class SearchViewModel(
 
     private suspend fun run(query: String) {
         if (query.isEmpty()) {
-            _state.update { it.copy(rows = emptyList(), searching = false, searched = false, error = null, isLocalFallback = false) }
+            _state.update { it.copy(rows = emptyList(), searching = false, searched = false, resultQuery = "", error = null, isLocalFallback = false) }
             return
         }
         _state.update { it.copy(searching = true, error = null) }
@@ -72,13 +87,20 @@ class SearchViewModel(
             }
             if (_state.value.query.trim() == query) {
                 _state.update {
-                    it.copy(rows = rows, searching = false, searched = true, isLocalFallback = result.isLocalFallback)
+                    it.copy(
+                        rows = rows, searching = false, searched = true, resultQuery = query,
+                        isLocalFallback = result.isLocalFallback,
+                    )
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _state.update { it.copy(searching = false, searched = true, rows = emptyList(), error = e.userMessage()) }
+            if (_state.value.query.trim() == query) {
+                _state.update {
+                    it.copy(searching = false, searched = true, rows = emptyList(), resultQuery = query, error = e.userMessage())
+                }
+            }
         }
     }
 

@@ -12,9 +12,9 @@ var _ FileStore = (*MySQLStore)(nil)
 // CreateFile 插入一条文件记录。
 func (s *MySQLStore) CreateFile(ctx context.Context, f *File) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO files (file_id, owner_uid, name, size, mime, width, height, has_thumb, status, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		f.FileID, f.OwnerUID, f.Name, f.Size, f.Mime, f.Width, f.Height, f.HasThumb, f.Status, f.CreatedAt)
+		`INSERT INTO files (file_id, owner_uid, app_id, name, size, mime, width, height, has_thumb, status, created_at)
+		 VALUES (?, ?, COALESCE((SELECT app_id FROM users WHERE uid = ?), ?), ?, ?, ?, ?, ?, ?, ?, ?)`,
+		f.FileID, f.OwnerUID, f.OwnerUID, DefaultAppID, f.Name, f.Size, f.Mime, f.Width, f.Height, f.HasThumb, f.Status, f.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert file: %w", err)
 	}

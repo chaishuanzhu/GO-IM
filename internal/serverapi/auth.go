@@ -10,9 +10,11 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/im/internal/appauth"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -106,18 +108,39 @@ var (
 	errReplay      = errors.New("nonce already used")
 )
 
-// authenticate 校验签名并返回接入方与请求体（已读出，后续从返回值解析）。
+// scopeForPath 根据 /server/v1/<resource>/... 提取所需权限域。
+func scopeForPath(path string) string {
+	sub := strings.TrimPrefix(path, Prefix)
+	if i := strings.IndexByte(sub, '/'); i > 0 {
+		return sub[:i]
+	}
+	return sub
+}
+
+// authenticate 校验服务端请求并返回接入方与请求体（统一采用 HMAC-SHA256 签名）：
+//  1. 传统配置 Registry（环境变量 GOIM_APP_<ID>_SECRET）
+//  2. 动态 app_api_keys（支持 X-Key-Id 可选指定多 Key 轮换）
 func (a *API) authenticate(r *http.Request) (*App, []byte, int, error) {
-	appID := r.Header.Get(HeaderAppID)
+	appID := strings.TrimSpace(r.Header.Get(HeaderAppID))
+	if appID == "" {
+		return nil, nil, http.StatusUnauthorized, errMissingAuth
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+	if err != nil {
+		return nil, nil, http.StatusBadRequest, err
+	}
+	if len(body) > maxBodyBytes {
+		return nil, nil, http.StatusRequestEntityTooLarge, errors.New("body too large")
+	}
+
+	reqScope := scopeForPath(r.URL.Path)
+
 	ts := r.Header.Get(HeaderTimestamp)
 	nonce := r.Header.Get(HeaderNonce)
 	sig := r.Header.Get(HeaderSignature)
-	if appID == "" || ts == "" || nonce == "" || sig == "" || len(nonce) > 64 {
+	if ts == "" || nonce == "" || sig == "" || len(nonce) > 64 {
 		return nil, nil, http.StatusUnauthorized, errMissingAuth
-	}
-	app := a.apps.Get(appID)
-	if app == nil || app.Disabled {
-		return nil, nil, http.StatusUnauthorized, errUnknownApp
 	}
 	sec, err := strconv.ParseInt(ts, 10, 64)
 	if err != nil {
@@ -126,17 +149,37 @@ func (a *API) authenticate(r *http.Request) (*App, []byte, int, error) {
 	if d := a.now().Sub(time.Unix(sec, 0)); d > SignatureWindow || d < -SignatureWindow {
 		return nil, nil, http.StatusUnauthorized, errTimestamp
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
-	if err != nil {
-		return nil, nil, http.StatusBadRequest, err
+
+	var matched *App
+	// 优先尝试传统 Registry（保持现有行为与测试 100% 兼容）
+	if a.apps != nil {
+		if app := a.apps.Get(appID); app != nil && !app.Disabled {
+			want := Sign(app.Secret, r.Method, r.URL.Path, ts, nonce, body)
+			if hmac.Equal([]byte(want), []byte(sig)) {
+				matched = app
+			}
+		}
 	}
-	if len(body) > maxBodyBytes {
-		return nil, nil, http.StatusRequestEntityTooLarge, errors.New("body too large")
+	// 若未命中传统 Registry，再尝试动态 app_api_keys
+	if matched == nil && a.appAuth != nil {
+		keyID := strings.TrimSpace(r.Header.Get(appauth.HeaderKeyID))
+		dynApp, _, err := a.appAuth.VerifyServerHMAC(r.Context(), appID, keyID, r.Method, r.URL.Path, ts, nonce, body, sig, reqScope)
+		if err == nil && dynApp != nil {
+			matched = &App{ID: dynApp.AppID, WebhookURL: dynApp.WebhookURL, WebhookSecret: dynApp.WebhookSecret}
+		} else if errors.Is(err, appauth.ErrAppDisabled) || errors.Is(err, appauth.ErrScopeDenied) {
+			return nil, nil, http.StatusForbidden, err
+		}
 	}
-	want := Sign(app.Secret, r.Method, r.URL.Path, ts, nonce, body)
-	if !hmac.Equal([]byte(want), []byte(sig)) {
-		return nil, nil, http.StatusUnauthorized, errSignature
+	if matched == nil {
+		if a.apps != nil && a.apps.Get(appID) != nil && !a.apps.Get(appID).Disabled {
+			return nil, nil, http.StatusUnauthorized, errSignature
+		}
+		if a.appAuth != nil && a.appAuth.GetApp(appID) != nil {
+			return nil, nil, http.StatusUnauthorized, errSignature
+		}
+		return nil, nil, http.StatusUnauthorized, errUnknownApp
 	}
+
 	seen, err := a.nonces.Seen(r.Context(), appID, nonce)
 	if err != nil {
 		return nil, nil, http.StatusServiceUnavailable, err
@@ -145,5 +188,5 @@ func (a *API) authenticate(r *http.Request) (*App, []byte, int, error) {
 		return nil, nil, http.StatusUnauthorized, errReplay
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	return app, body, 0, nil
+	return matched, body, 0, nil
 }

@@ -39,6 +39,8 @@ fun GoImNavHost(
     slots: GoImUiSlots = GoImUiSlots(),
     options: GoImUiOptions = GoImUiOptions(),
     onExit: (() -> Unit)? = null,
+    /** 推送冷启动 / 点击：对端 uid 或群 ID。 */
+    pendingConversationKey: kotlinx.coroutines.flow.Flow<String?>? = null,
 ) {
     @Suppress("UNUSED_VARIABLE")
     val unusedOptions = options
@@ -50,6 +52,7 @@ fun GoImNavHost(
                 modifier = modifier,
                 slots = slots,
                 onExit = onExit,
+                pendingConversationKey = pendingConversationKey,
             )
         }
         SessionState.LoggedOut -> {

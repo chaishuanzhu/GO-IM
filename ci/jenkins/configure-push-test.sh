@@ -10,8 +10,8 @@ NS="${K8S_NS:-go-im-test}"
 k() { kubectl -n "$NS" "$@"; }
 
 export APNS_TOPIC="${APNS_TOPIC:-com.goim.kmp}"
-# TestFlight / App Store 包走生产 APNs；仅 Xcode 开发描述文件才用 sandbox
-export APNS_PRODUCTION="${APNS_PRODUCTION:-true}"
+# 测试环境默认 sandbox（Xcode 开发描述文件）；TestFlight / 生产包连生产网关并设 APNS_PRODUCTION=true
+export APNS_PRODUCTION="${APNS_PRODUCTION:-false}"
 
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT

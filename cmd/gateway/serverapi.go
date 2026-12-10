@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/im/configs"
+	"github.com/im/internal/appauth"
 	"github.com/im/internal/gateway"
 	"github.com/im/internal/repo"
 	"github.com/im/internal/serverapi"
@@ -14,30 +15,30 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// setupServerAPI 在配置了 server_api.apps 时创建服务端 API；需要 MySQL（外部用户映射与令牌版本）。
+// setupServerAPI 在配置了 server_api.apps 或启用多应用后台时创建服务端 API；需要 MySQL（外部用户映射与令牌版本）。
 func setupServerAPI(cfg *configs.Config, mysqlStore *repo.MySQLStore, rdb *redis.Client,
-	groups gateway.GroupStore, server *gateway.Server, router *gateway.Router, mod serverapi.Moderation) (*serverapi.API, *serverapi.Registry, error) {
+	groups gateway.GroupStore, server *gateway.Server, router *gateway.Router, mod serverapi.Moderation, appAuth *appauth.Engine) (*serverapi.API, *serverapi.Registry, error) {
 	sc := cfg.Gateway.ServerAPI
-	if len(sc.Apps) == 0 {
+	if len(sc.Apps) == 0 && appAuth == nil {
 		return nil, nil, nil
 	}
 	if mysqlStore == nil {
-		log.Printf("[main] server api disabled: it needs MySQL")
+		if len(sc.Apps) > 0 {
+			log.Printf("[main] server api disabled: it needs MySQL")
+		}
 		return nil, nil, nil
 	}
 	apps := serverapi.NewRegistry(sc.Apps)
-	if apps.Len() == 0 {
-		log.Printf("[main] server api disabled: no app has both app_id and secret")
-		return nil, nil, nil
-	}
-	store, err := serverapi.NewAppStore(mysqlStore.DB())
-	if err != nil {
-		return nil, nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := apps.AttachStore(ctx, store); err != nil {
-		return nil, nil, err
+	if apps.Len() > 0 {
+		store, err := serverapi.NewAppStore(mysqlStore.DB())
+		if err != nil {
+			return nil, nil, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := apps.AttachStore(ctx, store); err != nil {
+			return nil, nil, err
+		}
 	}
 	var nonces serverapi.NonceStore = &serverapi.MemoryNonceStore{}
 	if rdb != nil {
@@ -49,6 +50,7 @@ func setupServerAPI(cfg *configs.Config, mysqlStore *repo.MySQLStore, rdb *redis
 	}
 	deps := serverapi.Deps{
 		Apps:        apps,
+		AppAuth:     appAuth,
 		Nonces:      nonces,
 		Users:       mysqlStore,
 		Groups:      groups,
@@ -61,7 +63,7 @@ func setupServerAPI(cfg *configs.Config, mysqlStore *repo.MySQLStore, rdb *redis
 		deps.Files = avatars
 	}
 	api := serverapi.New(deps)
-	log.Printf("[main] server api enabled for %d app(s)", apps.Len())
+	log.Printf("[main] server api enabled (static apps=%d, dynamic appauth=%v)", apps.Len(), appAuth != nil)
 	return api, apps, nil
 }
 

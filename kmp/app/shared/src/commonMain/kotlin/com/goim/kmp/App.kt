@@ -53,7 +53,8 @@ import com.goim.kmp.repository.SessionEndReason
 import com.goim.kmp.repository.SessionManager
 import com.goim.kmp.repository.SessionState
 import com.goim.kmp.repository.UserSession
-import com.goim.sdk.uikit.GoImSessionNavHost
+import com.goim.sdk.core.GoImClient
+import com.goim.sdk.uikit.GoImNavHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -70,9 +71,11 @@ import org.koin.compose.koinInject
 @Composable
 fun App(titleBarHeight: Dp = 0.dp, titleBar: @Composable () -> Unit = {}) {
     val titleBarInset = remember(titleBarHeight) { TitleBarInset(titleBarHeight).takeIf { titleBarHeight > 0.dp } }
+    // 图片加载复用 SDK 内部带应用身份头的 HttpClient，避免 enforce 模式下 /file 被 403 拒绝。
+    val client = koinInject<GoImClient>()
     setSingletonImageLoaderFactory { context ->
         ImageLoader.Builder(context)
-            .components { add(KtorNetworkFetcherFactory()) }
+            .components { add(KtorNetworkFetcherFactory(httpClient = { client.httpClient })) }
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
             .diskCache {
                 DiskCache.Builder()
@@ -91,8 +94,7 @@ fun App(titleBarHeight: Dp = 0.dp, titleBar: @Composable () -> Unit = {}) {
         Appearance.DARK -> true
     }
     GoImTheme(darkTheme = darkTheme) {
-        val manager = koinInject<SessionManager>()
-        val state by manager.state.collectAsStateWithLifecycle()
+        val state by client.sessionManager.state.collectAsStateWithLifecycle()
         var restored by remember { mutableStateOf(false) }
         val snackbar = remember { SnackbarHostState() }
         val imageLoader = SingletonImageLoader.get(LocalPlatformContext.current)
@@ -100,14 +102,14 @@ fun App(titleBarHeight: Dp = 0.dp, titleBar: @Composable () -> Unit = {}) {
         val activeUid = (state as? SessionState.LoggedIn)?.session?.user?.uid
         LaunchedEffect(activeUid) { imageLoader.memoryCache?.clear() }
 
-        LaunchedEffect(manager) {
+        LaunchedEffect(client) {
             withContext(Dispatchers.Default) {
-                runCatching { manager.restore() }.onFailure { Logger.w(it) { "restore session failed" } }
+                runCatching { client.restore() }.onFailure { Logger.w(it) { "restore session failed" } }
             }
             restored = true
         }
-        LaunchedEffect(manager) {
-            manager.ended.collect { reason ->
+        LaunchedEffect(client) {
+            client.sessionEnded.collect { reason ->
                 val text = when (reason) {
                     SessionEndReason.KICKED -> "账号已在其他设备登录"
                     SessionEndReason.AUTH_EXPIRED -> "登录已失效，请重新登录"
@@ -149,8 +151,8 @@ fun App(titleBarHeight: Dp = 0.dp, titleBar: @Composable () -> Unit = {}) {
                             }
                         }
                         CompositionLocalProvider(LocalTitleBarInset provides titleBarInset) {
-                            GoImSessionNavHost(
-                                session = current.session,
+                            GoImNavHost(
+                                client = client,
                                 pendingConversationKey = push.pendingConversationKey,
                             )
                         }

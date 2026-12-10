@@ -2,6 +2,7 @@ package com.goim.kmp.designsystem
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -172,5 +176,18 @@ private fun InputFrame(
             // 尾部按钮与输入框等高，不再额外撑到 48dp
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) { trailing() }
         }
+    }
+}
+
+/** 点击空白处清除输入焦点并收起软键盘；不影响子控件点击与列表滚动。 */
+@Composable
+fun Modifier.clearFocusOnTapOutside(): Modifier {
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    return pointerInput(focusManager, keyboard) {
+        detectTapGestures(onTap = {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        })
     }
 }

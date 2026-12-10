@@ -55,7 +55,7 @@ func TestSpecCoversGatewayRoutes(t *testing.T) {
 	}
 	for _, m := range routes {
 		route := m[1]
-		if route == "/swagger/" {
+		if route == "/swagger/" || route == "/console/" {
 			continue
 		}
 		key := "\n  " + route + ":"

@@ -28,6 +28,7 @@ kotlin {
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.koin.core)
             implementation(libs.koin.compose)
+            implementation(libs.ktor.client.core)
             implementation(libs.kermit)
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor)

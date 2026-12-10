@@ -43,7 +43,8 @@ func (s *Server) HandlePresence(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if s.authenticateRequest(w, r) == nil {
+	claims := s.authenticateRequest(w, r)
+	if claims == nil {
 		return
 	}
 	var uids []string
@@ -51,6 +52,9 @@ func (s *Server) HandlePresence(w http.ResponseWriter, r *http.Request) {
 	for _, uid := range strings.Split(r.URL.Query().Get("uids"), ",") {
 		if uid = strings.TrimSpace(uid); uid != "" && !seen[uid] {
 			seen[uid] = true
+			if s.router != nil && !s.router.sameTenant(r.Context(), claims.UID, uid) {
+				continue
+			}
 			uids = append(uids, uid)
 		}
 	}

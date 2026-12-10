@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -41,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import com.goim.kmp.designsystem.EmptyState
 import com.goim.kmp.designsystem.SearchField
+import com.goim.kmp.designsystem.clearFocusOnTapOutside
 import com.goim.kmp.designsystem.GoImFormat
 import com.goim.kmp.designsystem.MonogramAvatar
 import com.goim.kmp.designsystem.UserAvatar
@@ -55,7 +55,7 @@ fun SearchScreen(viewModel: SearchViewModel, onOpenHit: (SearchHit, String) -> U
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text("搜索") }) }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).clearFocusOnTapOutside()) {
             SearchField(
                 value = state.query,
                 onValueChange = viewModel::onQueryChange,
@@ -63,7 +63,6 @@ fun SearchScreen(viewModel: SearchViewModel, onOpenHit: (SearchHit, String) -> U
                 onSearch = viewModel::submit,
                 modifier = Modifier.padding(horizontal = GoImSpacing.s4, vertical = GoImSpacing.s2),
             )
-            if (state.searching) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = GoImSpacing.s4))
             if (state.isLocalFallback && state.searched) {
                 Text(
                     "服务端搜索不可用，仅显示本机记录",
@@ -75,6 +74,9 @@ fun SearchScreen(viewModel: SearchViewModel, onOpenHit: (SearchHit, String) -> U
             when {
                 state.error != null -> EmptyState(Icons.Filled.Warning, "搜索失败", state.error)
                 state.query.isBlank() -> EmptyState(Icons.Filled.Search, "搜索聊天记录", "输入关键词，按回车搜索")
+                // 结果尚未对应当前关键词（等待防抖或网络返回）：不显示"未找到"或空白列表
+                state.rows.isEmpty() && (state.searching || state.resultQuery != state.query.trim()) ->
+                    EmptyState(Icons.Filled.Search, "搜索中…")
                 state.searched && state.rows.isEmpty() -> EmptyState(Icons.Filled.Search, "未找到相关消息", "换个关键词试试")
                 else -> LazyColumn(Modifier.fillMaxSize()) {
                     items(state.rows, key = { "${it.hit.conversationId}-${it.hit.serverMsgId}-${it.hit.localMessageId}" }) { row ->

@@ -35,17 +35,19 @@ type User struct {
 	UpdatedAt          int64 `json:"updated_at"` // 资料最后修改时间（毫秒），0 = 未修改过
 	// ExternalID 是接入方业务系统里的用户 ID（服务端 API 导入的用户），空 = IM 自有账号。
 	ExternalID string `json:"external_id,omitempty"`
+	// AppID 标识用户所属应用（如 app_goim_official、paircast）。
+	AppID string `json:"app_id,omitempty"`
 	// TokenVersion 随吊销递增；JWT 中的版本低于它即失效。
 	TokenVersion int64 `json:"-"`
 }
 
 // ExternalUserStore 是服务端 API（接入方后台）需要的用户能力，*MySQLStore 实现。
 type ExternalUserStore interface {
-	// UpsertExternalUser 按 externalID 创建或更新用户（分配自增 UID），返回用户与是否新建。
+	// UpsertExternalUser 按 (appID, externalID) 创建或更新用户（分配自增 UID），返回用户与是否新建。
 	// nickname / avatarFileID 为 nil 表示不修改。
-	UpsertExternalUser(ctx context.Context, externalID string, nickname *string, avatarFileID *int64) (*User, bool, error)
-	// GetByExternalID 按接入方用户 ID 查询，未找到返回 (nil, nil)。
-	GetByExternalID(ctx context.Context, externalID string) (*User, error)
+	UpsertExternalUser(ctx context.Context, appID, externalID string, nickname *string, avatarFileID *int64) (*User, bool, error)
+	// GetByExternalID 按 (appID, externalID) 查询，未找到返回 (nil, nil)。
+	GetByExternalID(ctx context.Context, appID, externalID string) (*User, error)
 	// BumpTokenVersion 递增令牌版本（吊销已签发的令牌），返回新版本；用户不存在返回 ErrUserNotFound。
 	BumpTokenVersion(ctx context.Context, uid string) (int64, error)
 }
@@ -57,8 +59,10 @@ type UserStore interface {
 	// CreateWithAutoUID 分配自增 UID 并插入用户，成功后写回 u.UID；邮箱已占用返回 ErrEmailTaken。
 	CreateWithAutoUID(ctx context.Context, u *User) error
 	GetByUID(ctx context.Context, uid string) (*User, error)
-	// GetByEmail 按邮箱（不区分大小写）获取用户，未找到返回 (nil, nil)。
+	// GetByEmail 按邮箱（不区分大小写）获取默认应用下的用户，未找到返回 (nil, nil)。
 	GetByEmail(ctx context.Context, email string) (*User, error)
+	// GetByEmailInApp 按 (appID, email) 获取指定应用下的本地账号，未找到返回 (nil, nil)。
+	GetByEmailInApp(ctx context.Context, appID, email string) (*User, error)
 	// GetUsers 批量获取用户，不存在的 UID 直接跳过。
 	GetUsers(ctx context.Context, uids []string) ([]*User, error)
 	// UpdateProfile 修改昵称和/或头像，nil 表示不修改；用户不存在返回 ErrUserNotFound。

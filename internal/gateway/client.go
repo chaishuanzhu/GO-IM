@@ -27,6 +27,8 @@ type Client struct {
 	// DeviceID / Platform 由客户端在建立连接时上报;老客户端为空。
 	DeviceID string
 	Platform string
+	// AppID 表示该连接所属的多应用 ID。
+	AppID string
 
 	transport Transport
 	clients   ClientRegistry
@@ -80,6 +82,11 @@ func (c *Client) IsForeground() bool {
 func (c *Client) SetDevice(deviceID, platform string) {
 	c.DeviceID = sanitizeDeviceField(deviceID, 64)
 	c.Platform = strings.ToLower(sanitizeDeviceField(platform, 16))
+}
+
+// SetAppID 记录连接所属应用 ID。
+func (c *Client) SetAppID(appID string) {
+	c.AppID = sanitizeDeviceField(appID, 64)
 }
 
 // sanitizeDeviceField 截断并只保留字母、数字、'-'、'_' 、'.',防止日志注入与超长键。

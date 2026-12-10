@@ -189,6 +189,10 @@ func NewMySQLStore(db *sql.DB) (*MySQLStore, error) {
 			return nil, fmt.Errorf("create moderation tables: %w", err)
 		}
 	}
+	// 为 user_reports 增补多应用隔离列 app_id（幂等）。
+	_, _ = db.Exec(`ALTER TABLE user_reports ADD COLUMN app_id VARCHAR(64) NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE user_reports ADD INDEX idx_reports_app_status (app_id, status, created_at)`)
+	_, _ = db.Exec(`UPDATE user_reports r LEFT JOIN users u ON r.reporter_uid = u.uid SET r.app_id = COALESCE(NULLIF(u.app_id, ''), 'app_goim_official') WHERE r.app_id = ''`)
 	return &MySQLStore{db: db}, nil
 }
 
@@ -252,8 +256,9 @@ func (s *MySQLStore) AddReport(ctx context.Context, r *Report) (int64, error) {
 		}
 	}
 	res, err := s.db.ExecContext(ctx, `INSERT INTO user_reports
-		(reporter_uid, target_uid, message_id, context, content, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		r.ReporterUID, r.TargetUID, r.MessageID, r.Context, r.Content, r.Status, r.CreatedAt)
+		(app_id, reporter_uid, target_uid, message_id, context, content, status, created_at)
+		VALUES (COALESCE((SELECT app_id FROM users WHERE uid = ?), 'app_goim_official'), ?, ?, ?, ?, ?, ?, ?)`,
+		r.ReporterUID, r.ReporterUID, r.TargetUID, r.MessageID, r.Context, r.Content, r.Status, r.CreatedAt)
 	if err != nil {
 		return 0, err
 	}

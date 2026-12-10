@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/im/api/proto"
+	"github.com/im/internal/appauth"
 	"github.com/im/internal/gateway"
 	"github.com/im/internal/moderation"
 	"github.com/im/internal/pkg/jwt"
@@ -67,6 +68,7 @@ type AvatarFiles interface {
 // Deps 是 API 的依赖。Moderation、Files 可为 nil（举报接口不可用 / 导入时不能设置头像）。
 type Deps struct {
 	Apps        *Registry
+	AppAuth     *appauth.Engine // 可选：多应用动态 API Key & HMAC 校验引擎
 	Nonces      NonceStore
 	Users       UserStore
 	Groups      gateway.GroupStore
@@ -80,6 +82,7 @@ type Deps struct {
 // API 处理 /server/v1/*。
 type API struct {
 	apps        *Registry
+	appAuth     *appauth.Engine
 	nonces      NonceStore
 	users       UserStore
 	groups      gateway.GroupStore
@@ -97,7 +100,7 @@ type handlerFunc func(ctx context.Context, app *App, body []byte) (any, error)
 // New 创建 API。
 func New(d Deps) *API {
 	a := &API{
-		apps: d.Apps, nonces: d.Nonces, users: d.Users, groups: d.Groups,
+		apps: d.Apps, appAuth: d.AppAuth, nonces: d.Nonces, users: d.Users, groups: d.Groups,
 		accounts: d.Accounts, messenger: d.Messenger, moderation: d.Moderation, files: d.Files,
 		maxTokenTTL: d.MaxTokenTTL, now: time.Now,
 	}
@@ -213,16 +216,27 @@ func viewUser(u *repo.User) UserView {
 }
 
 // resolve 返回引用的用户，不存在返回 404。
-func (a *API) resolve(ctx context.Context, ref UserRef) (*repo.User, error) {
+func appIDOf(app *App) string {
+	if app == nil {
+		return ""
+	}
+	return app.ID
+}
+
+func (a *API) resolve(ctx context.Context, app *App, ref UserRef) (*repo.User, error) {
 	var (
 		u   *repo.User
 		err error
 	)
+	appID := appIDOf(app)
 	switch {
 	case ref.UID != "":
 		u, err = a.users.GetByUID(ctx, ref.UID)
+		if err == nil && u != nil && appID != "" && u.AppID != "" && u.AppID != appID {
+			u = nil
+		}
 	case ref.ExternalID != "":
-		u, err = a.users.GetByExternalID(ctx, ref.ExternalID)
+		u, err = a.users.GetByExternalID(ctx, appID, ref.ExternalID)
 	default:
 		return nil, badRequest("uid or external_id required")
 	}
@@ -232,13 +246,13 @@ func (a *API) resolve(ctx context.Context, ref UserRef) (*repo.User, error) {
 	return u, err
 }
 
-func (a *API) resolveUIDs(ctx context.Context, refs []UserRef) ([]string, error) {
+func (a *API) resolveUIDs(ctx context.Context, app *App, refs []UserRef) ([]string, error) {
 	if len(refs) > maxGroupMembers {
 		return nil, badRequest("too many users")
 	}
 	out := make([]string, 0, len(refs))
 	for _, ref := range refs {
-		u, err := a.resolve(ctx, ref)
+		u, err := a.resolve(ctx, app, ref)
 		if err != nil {
 			return nil, err
 		}
@@ -255,8 +269,8 @@ type importUser struct {
 	AvatarFileID *int64  `json:"avatar_file_id,omitempty"`
 }
 
-// usersImport 按 external_id 创建或更新用户。单个：{"external_id",...}；批量：{"users":[...]}（≤100）。
-func (a *API) usersImport(ctx context.Context, _ *App, body []byte) (any, error) {
+// usersImport 按 (app_id, external_id) 创建或更新用户。单个：{"external_id",...}；批量：{"users":[...]}（≤100）。
+func (a *API) usersImport(ctx context.Context, app *App, body []byte) (any, error) {
 	var req struct {
 		importUser
 		Users []importUser `json:"users"`
@@ -272,6 +286,7 @@ func (a *API) usersImport(ctx context.Context, _ *App, body []byte) (any, error)
 	if len(items) == 0 || len(items) > maxImportBatch {
 		return nil, badRequest("1-100 users per request")
 	}
+	appID := appIDOf(app)
 	out := make([]UserView, 0, len(items))
 	for _, it := range items {
 		if it.ExternalID == "" || len(it.ExternalID) > 128 {
@@ -288,7 +303,7 @@ func (a *API) usersImport(ctx context.Context, _ *App, body []byte) (any, error)
 		if setAvatar {
 			avatar = nil
 		}
-		u, created, err := a.users.UpsertExternalUser(ctx, it.ExternalID, it.Nickname, avatar)
+		u, created, err := a.users.UpsertExternalUser(ctx, appID, it.ExternalID, it.Nickname, avatar)
 		if err != nil {
 			return nil, err
 		}
@@ -296,7 +311,7 @@ func (a *API) usersImport(ctx context.Context, _ *App, body []byte) (any, error)
 			if err := a.claimAvatar(ctx, u.UID, *it.AvatarFileID); err != nil {
 				return nil, err
 			}
-			if u, _, err = a.users.UpsertExternalUser(ctx, it.ExternalID, nil, it.AvatarFileID); err != nil {
+			if u, _, err = a.users.UpsertExternalUser(ctx, appID, it.ExternalID, nil, it.AvatarFileID); err != nil {
 				return nil, err
 			}
 		}
@@ -329,7 +344,7 @@ func (a *API) claimAvatar(ctx context.Context, uid string, fileID int64) error {
 }
 
 // usersToken 为用户签发 IM 令牌：{"uid"|"external_id", "ttl_seconds"}。
-func (a *API) usersToken(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) usersToken(ctx context.Context, app *App, body []byte) (any, error) {
 	var req struct {
 		UserRef
 		TTLSeconds int64 `json:"ttl_seconds"`
@@ -337,7 +352,7 @@ func (a *API) usersToken(ctx context.Context, _ *App, body []byte) (any, error) 
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	u, err := a.resolve(ctx, req.UserRef)
+	u, err := a.resolve(ctx, app, req.UserRef)
 	if err != nil {
 		return nil, err
 	}
@@ -362,12 +377,12 @@ func (a *API) usersToken(ctx context.Context, _ *App, body []byte) (any, error) 
 	return resp, nil
 }
 
-func (a *API) usersRevoke(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) usersRevoke(ctx context.Context, app *App, body []byte) (any, error) {
 	var req UserRef
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	u, err := a.resolve(ctx, req)
+	u, err := a.resolve(ctx, app, req)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +393,7 @@ func (a *API) usersRevoke(ctx context.Context, _ *App, body []byte) (any, error)
 	return map[string]any{"uid": u.UID, "token_version": v}, nil
 }
 
-func (a *API) usersDisable(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) usersDisable(ctx context.Context, app *App, body []byte) (any, error) {
 	var req struct {
 		UserRef
 		Disabled *bool `json:"disabled"`
@@ -386,7 +401,7 @@ func (a *API) usersDisable(ctx context.Context, _ *App, body []byte) (any, error
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	u, err := a.resolve(ctx, req.UserRef)
+	u, err := a.resolve(ctx, app, req.UserRef)
 	if err != nil {
 		return nil, err
 	}
@@ -397,12 +412,12 @@ func (a *API) usersDisable(ctx context.Context, _ *App, body []byte) (any, error
 	return map[string]any{"uid": u.UID, "disabled": disabled}, nil
 }
 
-func (a *API) usersDelete(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) usersDelete(ctx context.Context, app *App, body []byte) (any, error) {
 	var req UserRef
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	u, err := a.resolve(ctx, req)
+	u, err := a.resolve(ctx, app, req)
 	if err != nil {
 		return nil, err
 	}
@@ -455,7 +470,7 @@ func groupError(err error) error {
 }
 
 // groupsCreate 建群：{"name","owner":{...},"members":[{...}]}，群主自动成为成员。
-func (a *API) groupsCreate(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) groupsCreate(ctx context.Context, app *App, body []byte) (any, error) {
 	if err := a.needGroups(); err != nil {
 		return nil, err
 	}
@@ -480,11 +495,11 @@ func (a *API) groupsCreate(ctx context.Context, _ *App, body []byte) (any, error
 	default:
 		return nil, badRequest("type must be group or chatroom")
 	}
-	owner, err := a.resolve(ctx, req.Owner)
+	owner, err := a.resolve(ctx, app, req.Owner)
 	if err != nil {
 		return nil, err
 	}
-	members, err := a.resolveUIDs(ctx, req.Members)
+	members, err := a.resolveUIDs(ctx, app, req.Members)
 	if err != nil {
 		return nil, err
 	}
@@ -498,8 +513,26 @@ func (a *API) groupsCreate(ctx context.Context, _ *App, body []byte) (any, error
 	return view, nil
 }
 
+// ensureGroupOwner 校验群归属于当前调用方应用，防止跨应用越权读取或修改群。
+func (a *API) ensureGroupOwner(ctx context.Context, app *App, g *gateway.Group) error {
+	if app == nil || app.ID == "" || g == nil || g.OwnerUID == "" || a.users == nil {
+		return nil
+	}
+	if strings.HasPrefix(g.OwnerUID, "sys:") {
+		if g.OwnerUID[4:] != app.ID {
+			return notFound("group not found")
+		}
+		return nil
+	}
+	u, err := a.users.GetByUID(ctx, g.OwnerUID)
+	if err == nil && u != nil && u.AppID != "" && u.AppID != app.ID {
+		return notFound("group not found")
+	}
+	return nil
+}
+
 // groupsGet 返回群信息与成员（按加入顺序）。
-func (a *API) groupsGet(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) groupsGet(ctx context.Context, app *App, body []byte) (any, error) {
 	if err := a.needGroups(); err != nil {
 		return nil, err
 	}
@@ -516,6 +549,9 @@ func (a *API) groupsGet(ctx context.Context, _ *App, body []byte) (any, error) {
 	if err != nil {
 		return nil, groupError(err)
 	}
+	if err := a.ensureGroupOwner(ctx, app, g); err != nil {
+		return nil, err
+	}
 	view := viewOfGroup(g)
 	if view.Members, err = a.groups.GetMembers(ctx, g.ID); err != nil {
 		return nil, groupError(err)
@@ -528,7 +564,7 @@ type membersReq struct {
 	Users   []UserRef `json:"users"`
 }
 
-func (a *API) parseMembers(ctx context.Context, body []byte) (string, []string, error) {
+func (a *API) parseMembers(ctx context.Context, app *App, body []byte) (string, []string, error) {
 	if err := a.needGroups(); err != nil {
 		return "", nil, err
 	}
@@ -539,16 +575,20 @@ func (a *API) parseMembers(ctx context.Context, body []byte) (string, []string, 
 	if req.GroupID == "" || len(req.Users) == 0 {
 		return "", nil, badRequest("group_id and users required")
 	}
-	if _, err := a.groups.Get(ctx, req.GroupID); err != nil {
+	g, err := a.groups.Get(ctx, req.GroupID)
+	if err != nil {
 		return "", nil, groupError(err)
 	}
-	uids, err := a.resolveUIDs(ctx, req.Users)
+	if err := a.ensureGroupOwner(ctx, app, g); err != nil {
+		return "", nil, err
+	}
+	uids, err := a.resolveUIDs(ctx, app, req.Users)
 	return req.GroupID, uids, err
 }
 
 // groupsMembersAdd 拉人进群，已在群里的跳过。
-func (a *API) groupsMembersAdd(ctx context.Context, _ *App, body []byte) (any, error) {
-	groupID, uids, err := a.parseMembers(ctx, body)
+func (a *API) groupsMembersAdd(ctx context.Context, app *App, body []byte) (any, error) {
+	groupID, uids, err := a.parseMembers(ctx, app, body)
 	if err != nil {
 		return nil, err
 	}
@@ -571,8 +611,8 @@ func (a *API) groupsMembersAdd(ctx context.Context, _ *App, body []byte) (any, e
 }
 
 // groupsMembersRemove 移出成员，不在群里的跳过；最后一人移出后群被删除。
-func (a *API) groupsMembersRemove(ctx context.Context, _ *App, body []byte) (any, error) {
-	groupID, uids, err := a.parseMembers(ctx, body)
+func (a *API) groupsMembersRemove(ctx context.Context, app *App, body []byte) (any, error) {
+	groupID, uids, err := a.parseMembers(ctx, app, body)
 	if err != nil {
 		return nil, err
 	}
@@ -603,11 +643,15 @@ func (a *API) groupsDismiss(ctx context.Context, app *App, body []byte) (any, er
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	members, err := a.groups.GetMembers(ctx, req.GroupID)
+	g, err := a.groups.Get(ctx, req.GroupID)
 	if err != nil {
 		return nil, groupError(err)
 	}
-	if _, err := a.groups.Get(ctx, req.GroupID); err != nil {
+	if err := a.ensureGroupOwner(ctx, app, g); err != nil {
+		return nil, err
+	}
+	members, err := a.groups.GetMembers(ctx, req.GroupID)
+	if err != nil {
 		return nil, groupError(err)
 	}
 	a.messenger.NotifyGroup(ctx, app.SystemUID(), req.GroupID, "group_dismissed", members)
@@ -628,7 +672,7 @@ type target struct {
 }
 
 // resolveTarget 返回会话类型与目标 ID（用户 uid 或群 ID）。
-func (a *API) resolveTarget(ctx context.Context, t target) (int32, string, error) {
+func (a *API) resolveTarget(ctx context.Context, app *App, t target) (int32, string, error) {
 	switch {
 	case t.GroupID != "" && t.To != nil:
 		return 0, "", badRequest("set either to or group_id")
@@ -636,12 +680,16 @@ func (a *API) resolveTarget(ctx context.Context, t target) (int32, string, error
 		if err := a.needGroups(); err != nil {
 			return 0, "", err
 		}
-		if _, err := a.groups.Get(ctx, t.GroupID); err != nil {
+		g, err := a.groups.Get(ctx, t.GroupID)
+		if err != nil {
 			return 0, "", groupError(err)
+		}
+		if err := a.ensureGroupOwner(ctx, app, g); err != nil {
+			return 0, "", err
 		}
 		return proto.ChatTypeGroup, t.GroupID, nil
 	case t.To != nil:
-		u, err := a.resolve(ctx, *t.To)
+		u, err := a.resolve(ctx, app, *t.To)
 		if err != nil {
 			return 0, "", err
 		}
@@ -655,7 +703,7 @@ func (a *API) resolveSender(ctx context.Context, app *App, from *UserRef) (strin
 	if from == nil {
 		return app.SystemUID(), nil
 	}
-	u, err := a.resolve(ctx, *from)
+	u, err := a.resolve(ctx, app, *from)
 	if err != nil {
 		return "", err
 	}
@@ -680,7 +728,7 @@ func (a *API) messagesSend(ctx context.Context, app *App, body []byte) (any, err
 	if req.Content == "" || len(req.Content) > maxContentBytes {
 		return nil, badRequest("content required (≤ 64 KiB)")
 	}
-	chatType, to, err := a.resolveTarget(ctx, req.target)
+	chatType, to, err := a.resolveTarget(ctx, app, req.target)
 	if err != nil {
 		return nil, err
 	}
@@ -717,7 +765,7 @@ func (a *API) signalsSend(ctx context.Context, app *App, body []byte) (any, erro
 	if req.Type == "" || !strings.Contains(req.Type, ".") {
 		return nil, badRequest(`type required, formatted "<ns>.<name>"`)
 	}
-	chatType, to, err := a.resolveTarget(ctx, req.target)
+	chatType, to, err := a.resolveTarget(ctx, app, req.target)
 	if err != nil {
 		return nil, err
 	}
@@ -737,7 +785,7 @@ func (a *API) signalsSend(ctx context.Context, app *App, body []byte) (any, erro
 }
 
 // tokensVerify 校验客户端提交的 IM 令牌（接入方后端用它认证自己的 HTTP 请求）。
-func (a *API) tokensVerify(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) tokensVerify(ctx context.Context, app *App, body []byte) (any, error) {
 	var req struct {
 		Token string `json:"token"`
 	}
@@ -753,6 +801,9 @@ func (a *API) tokensVerify(ctx context.Context, _ *App, body []byte) (any, error
 			reason = "invalid token"
 		}
 		return map[string]any{"valid": false, "reason": reason}, nil
+	}
+	if app != nil && app.ID != "" && claims.AppID != "" && claims.AppID != app.ID {
+		return map[string]any{"valid": false, "reason": "app mismatch"}, nil
 	}
 	resp := map[string]any{"valid": true, "uid": claims.UID, "nickname": claims.Nickname, "role": claims.Role}
 	if claims.ExpiresAt != nil {
@@ -780,8 +831,24 @@ func (a *API) requireModeration() error {
 	return nil
 }
 
+// reportBelongsToApp 判断举报是否属于当前调用方应用（基于被举报人/举报人的 app_id）。
+func (a *API) reportBelongsToApp(ctx context.Context, app *App, rep moderation.Report) bool {
+	if app == nil || app.ID == "" || a.users == nil {
+		return true
+	}
+	for _, uid := range []string{rep.TargetUID, rep.ReporterUID} {
+		if uid == "" {
+			continue
+		}
+		if u, err := a.users.GetByUID(ctx, uid); err == nil && u != nil && u.AppID != "" {
+			return u.AppID == app.ID
+		}
+	}
+	return true
+}
+
 // reportsList 分页列出举报（新的在前）：{"status":"pending|handled|all","offset","limit"(≤200)}。
-func (a *API) reportsList(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) reportsList(ctx context.Context, app *App, body []byte) (any, error) {
 	if err := a.requireModeration(); err != nil {
 		return nil, err
 	}
@@ -809,13 +876,16 @@ func (a *API) reportsList(ctx context.Context, _ *App, body []byte) (any, error)
 	lookup := a.userViews(ctx)
 	out := make([]ReportView, 0, len(reports))
 	for _, r := range reports {
+		if !a.reportBelongsToApp(ctx, app, r) {
+			continue
+		}
 		out = append(out, ReportView{Report: r, Reporter: lookup(r.ReporterUID), Target: lookup(r.TargetUID)})
 	}
 	return map[string]any{"reports": out, "total": total, "pending": pending, "offset": req.Offset, "limit": req.Limit}, nil
 }
 
 // reportsGet 返回一条举报：{"id"}。
-func (a *API) reportsGet(ctx context.Context, _ *App, body []byte) (any, error) {
+func (a *API) reportsGet(ctx context.Context, app *App, body []byte) (any, error) {
 	if err := a.requireModeration(); err != nil {
 		return nil, err
 	}
@@ -834,6 +904,9 @@ func (a *API) reportsGet(ctx context.Context, _ *App, body []byte) (any, error) 
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !a.reportBelongsToApp(ctx, app, *rep) {
+		return nil, notFound("report not found")
 	}
 	lookup := a.userViews(ctx)
 	return ReportView{Report: *rep, Reporter: lookup(rep.ReporterUID), Target: lookup(rep.TargetUID)}, nil
@@ -885,6 +958,9 @@ func (a *API) reportsResolve(ctx context.Context, app *App, body []byte) (any, e
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !a.reportBelongsToApp(ctx, app, *rep) {
+		return nil, notFound("report not found")
 	}
 	switch req.Action {
 	case "ignore":

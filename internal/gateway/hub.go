@@ -266,3 +266,24 @@ func (h *Hub) Count(ctx context.Context) int {
 	defer h.mu.RUnlock()
 	return len(h.clients)
 }
+
+// KickByApp 踢出指定应用下的所有在线连接（应用被禁用时调用），返回踢出的连接数。
+func (h *Hub) KickByApp(appID, reason string) int {
+	if appID == "" {
+		return 0
+	}
+	h.mu.RLock()
+	var targets []*Client
+	for _, list := range h.clients {
+		for _, c := range list {
+			if c.AppID == appID {
+				targets = append(targets, c)
+			}
+		}
+	}
+	h.mu.RUnlock()
+	for _, c := range targets {
+		c.Kick(reason)
+	}
+	return len(targets)
+}
