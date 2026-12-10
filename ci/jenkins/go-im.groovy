@@ -20,7 +20,7 @@
 //   goim-asc-api-key        Secret file             App Store Connect API Key（.p8），公证 / TestFlight 用
 //   goim-asc-api-ids        Username with password  用户名 = Key ID，密码 = Issuer ID
 //   github-token            Secret text             可写 Release 的 GitHub token
-//   iOS 签名：node-mac 本机 iOSDevKeychain 里的 Apple Distribution；也可设 IOS_DIST_P12 覆盖
+//   paircast-ios-keychain-password Secret text      node-mac 本机 iOSDevKeychain-db 密码（Apple Distribution）；也可设 IOS_DIST_P12 覆盖
 //   dockerhub               Username with password  Docker Hub 用户名 + Read & Write access token
 //   k8s-deployer-kubeconfig Secret file             ServiceAccount jenkins/deployer（在 go-im-test 有 edit 权限）
 //   goim-prod-ssh           SSH Username with private key  生产服务器 root，authorized_keys 限定只能执行
@@ -133,10 +133,12 @@ if (params.BUILD_ANDROID || params.BUILD_DESKTOP || params.BUILD_IOS) {
                             withCredentials([
                                 file(credentialsId: 'goim-asc-api-key', variable: 'ASC_PRIVATE_KEY_PATH'),
                                 usernamePassword(credentialsId: 'goim-asc-api-ids', usernameVariable: 'ASC_KEY_ID', passwordVariable: 'ASC_ISSUER_ID'),
+                                string(credentialsId: 'paircast-ios-keychain-password', variable: 'IOS_KEYCHAIN_PASSWORD'),
                             ]) {
                                 withEnv(["UPLOAD_TESTFLIGHT=${params.PUBLISH}"]) {
                                     sh '''
                                         export ASC_BYPASS_KEYCHAIN=1
+                                        security unlock-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$HOME/Library/Keychains/iOSDevKeychain-db"
                                         bash ci/ios-testflight.sh "dist/GO-IM-$VERSION-ios.ipa"
                                     '''
                                 }
