@@ -54,6 +54,7 @@ import com.goim.kmp.repository.SessionManager
 import com.goim.kmp.repository.SessionState
 import com.goim.kmp.repository.UserSession
 import com.goim.sdk.uikit.GoImSessionNavHost
+import io.ktor.client.HttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -70,9 +71,12 @@ import org.koin.compose.koinInject
 @Composable
 fun App(titleBarHeight: Dp = 0.dp, titleBar: @Composable () -> Unit = {}) {
     val titleBarInset = remember(titleBarHeight) { TitleBarInset(titleBarHeight).takeIf { titleBarHeight > 0.dp } }
+    // 图片加载必须复用带 X-App-Id / X-Client-Platform / X-Client-Package 的全局客户端：
+    // 服务端 enforce 模式下 /file 校验客户端身份，默认 HttpClient 会被 403 拒绝，导致接收方图片加载失败。
+    val httpClient = koinInject<HttpClient>()
     setSingletonImageLoaderFactory { context ->
         ImageLoader.Builder(context)
-            .components { add(KtorNetworkFetcherFactory()) }
+            .components { add(KtorNetworkFetcherFactory(httpClient = { httpClient })) }
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
             .diskCache {
                 DiskCache.Builder()
