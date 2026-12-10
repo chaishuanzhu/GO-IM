@@ -65,7 +65,9 @@ jobs:
             ./gradlew "${PUBLISH_TASKS[@]}" --no-configuration-cache --stacktrace
           fi
 
+  # 暂停：iOS 内部模块拆分发布会在 GitHub Packages 产生大量包，方案未定前只允许手动触发（需 ios_only=true）。
   publish-ios:
+    if: ${{ inputs.ios_only == true }}
     runs-on: macos-latest
     defaults:
       run:
