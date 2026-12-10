@@ -23,27 +23,21 @@ IM 只负责连接、消息、群和在线状态。两边的边界：
 
 ## 1. 登记接入方
 
-网关配置 `gateway.server_api`（需要 MySQL）：
+接入方全部在管理后台 `/console/` 创建，配置文件和环境变量里不写接入方信息（需要 MySQL）：
 
-```json
-"server_api": {
-  "max_token_ttl": "720h",
-  "apps": [
-    {
-      "app_id": "paircast",
-      "webhook_url": "http://paircast:8090/im/webhook",
-      "webhook_events": ["group.member_left", "group.dismissed"],
-      "before_send_url": "",
-      "before_send_timeout": "500ms"
-    }
-  ]
-}
-```
+1. **创建应用**：得到 `app_id`。可设置：
+   - `webhook_url` / `webhook_secret` / `webhook_events`（订阅事件，逗号分隔，留空 = 全部）；
+   - `before_send_url`（可选，同步回调）。
+   配置任一回调地址时必须设置 `webhook_secret`，否则保存失败。`webhook_secret` 只写不读，控制台只显示"已设置"。
+2. **创建 API Key**：服务端调用凭证，`secret` 只在创建时显示一次。同一应用可以有多把 Key，轮换时新建后停用旧的（可用 `X-Key-Id` 指定）。
+3. **停用**：停用应用会立即踢掉它的在线连接，并拒绝该应用的服务端调用（403）；停用单把 Key 后该 Key 的签名被拒绝（401）。
 
-- 密钥只用环境变量提供：`GOIM_APP_<ID>_SECRET`（API 签名）、`GOIM_APP_<ID>_WEBHOOK_SECRET`（webhook 签名，空则复用前者）。
-  `<ID>` 为 app_id 大写、非字母数字转 `_`。没有密钥的接入方不会启用。
+网关每 5 秒对账一次回调配置、引擎快照约 15 秒兜底刷新（多网关靠 Redis 广播即时生效），修改后无需重启。
+
+- 接入方没有 `webhook_url` 时不会收到任何 webhook；`before_send_url` 只对该应用的客户端消息生效（按连接所属的 `X-App-Id` 判断）。
+- 配置里不再有 `server_api` 节点，可以直接删除；旧版 `gateway.server_api.apps` 与 `GOIM_APP_<ID>_SECRET` 环境变量已移除，残留时网关只打印告警，不生效。
 - `webhook_events` 为空 = 订阅全部事件。
-- 启动时接入方会同步到 MySQL `apps` 表（只存密钥哈希做审计）；把某行的 `status` 改为 0 可以在不重启的情况下停用该接入方（30 秒内生效）。
+- 启动和修改应用时，接入方会同步到 MySQL `apps` 表（应用元数据）；把应用的 `status` 改为 0 即停用。
 
 ## 2. 服务端 API 签名
 
@@ -65,7 +59,7 @@ IM 只负责连接、消息、群和在线状态。两边的边界：
 | 接口 | 请求 | 响应 |
 |------|------|------|
 | `users/import` | `{"external_id","nickname"?,"avatar_file_id"?}` 或 `{"users":[...]}`（≤ 100） | 用户（批量为 `{"users":[...]}`），新建的带 `created: true`；`avatar_file_id` 须是该用户用自己的 IM 令牌上传的图片 |
-| `users/token` | `{uid\|external_id, "ttl_seconds"?}` | `{"uid","token","expires_at"}`；ttl 为 0 用 `max_token_ttl` |
+| `users/token` | `{uid\|external_id, "ttl_seconds"?}` | `{"uid","token","expires_at"}`；ttl 为 0 用 `jwt.expiration`，也是最长有效期 |
 | `users/revoke` | `{uid\|external_id}` | `{"token_version"}`：之前签发的令牌全部失效，在线连接被踢 |
 | `users/disable` | `{uid\|external_id, "disabled": bool}` | 禁用后不能登录 / 连接，在线连接被踢 |
 | `users/delete` | `{uid\|external_id}` | 删除账号及其好友、群成员关系 |

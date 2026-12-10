@@ -147,6 +147,7 @@ func (m *MemoryStore) CreateApp(_ context.Context, a *App) error {
 	if cp.MultiDevice == "" {
 		cp.MultiDevice = "per_platform"
 	}
+	cp.SyncSecretFlags()
 	m.apps[cp.AppID] = &cp
 	*a = cp
 	return nil
@@ -208,6 +209,7 @@ func (m *MemoryStore) UpdateApp(_ context.Context, a *App) error {
 	if cp.WebhookSecret == "" {
 		cp.WebhookSecret = cur.WebhookSecret
 	}
+	cp.SyncSecretFlags()
 	m.apps[a.AppID] = &cp
 	*a = cp
 	return nil

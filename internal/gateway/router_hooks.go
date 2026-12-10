@@ -15,8 +15,9 @@ type MessageEvents interface {
 }
 
 // BeforeSendHook 在用户消息投递前同步调用，可拒绝消息；实现负责超时并在出错时放行。
+// appID 为发送方连接所属的应用（空 = 未经应用认证），实现据此选择该应用的回调配置。
 type BeforeSendHook interface {
-	BeforeSend(ctx context.Context, msg *proto.Message) (allow bool, reason string)
+	BeforeSend(ctx context.Context, appID string, msg *proto.Message) (allow bool, reason string)
 }
 
 // SetMessageEvents 设置消息事件接收方(nil = 不发布)。
@@ -30,7 +31,7 @@ func (r *Router) rejectedByHook(ctx context.Context, sender *Client, msg *proto.
 	if r.beforeSend == nil {
 		return false
 	}
-	allow, reason := r.beforeSend.BeforeSend(ctx, msg)
+	allow, reason := r.beforeSend.BeforeSend(ctx, sender.AppID, msg)
 	if allow {
 		return false
 	}

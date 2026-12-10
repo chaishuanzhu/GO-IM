@@ -9,9 +9,13 @@ import (
 	"github.com/im/api/proto"
 )
 
-type denyHook struct{ word string }
+// denyHook 只对 app 应用生效，验证回调按发送方所属应用选择。
+type denyHook struct{ word, app string }
 
-func (h denyHook) BeforeSend(_ context.Context, m *proto.Message) (bool, string) {
+func (h denyHook) BeforeSend(_ context.Context, appID string, m *proto.Message) (bool, string) {
+	if appID != h.app {
+		return true, ""
+	}
 	if strings.Contains(m.Content, h.word) {
 		return false, "contains " + h.word
 	}
@@ -39,10 +43,11 @@ func (e *recordingEvents) MessageRecalled(_ context.Context, id int64, _, _ stri
 func TestBeforeSendRejectsMessage(t *testing.T) {
 	_, r, alice, bob := newBlockFixture(t)
 	r.SetBlockChecker(nil)
-	r.SetBeforeSend(denyHook{word: "spam"})
+	r.SetBeforeSend(denyHook{word: "spam", app: "app1"})
 	ev := &recordingEvents{}
 	r.SetMessageEvents(ev)
 	ctx := context.Background()
+	alice.AppID = "app1"
 
 	r.Route(ctx, alice, &proto.Message{Cmd: proto.CmdChat, ChatType: proto.ChatTypeSingle, To: "bob", Content: "spam!", Seq: 1, NeedAck: true})
 	ack := readMessageFromChan(t, alice.send)

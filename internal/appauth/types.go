@@ -71,10 +71,16 @@ type App struct {
 	MultiDevice         string `json:"multi_device"` // "single" | "per_platform" | "unlimited"
 	WebhookURL          string `json:"webhook_url"`
 	WebhookSecret       string `json:"-"` // 运行时解密后的明文（不回传前端）
+	WebhookSecretSet    bool   `json:"webhook_secret_set"`
 	WebhookEvents       string `json:"webhook_events"`
 	BeforeSendURL       string `json:"before_send_url"`
 	CreatedAt           int64  `json:"created_at"`
 	UpdatedAt           int64  `json:"updated_at"`
+}
+
+// SyncSecretFlags 根据明文字段刷新 WebhookSecretSet（仅用于前端展示"是否已设置"）。
+func (a *App) SyncSecretFlags() {
+	a.WebhookSecretSet = a.WebhookSecret != ""
 }
 
 // ClientIdentity 表示应用允许接入的客户端包名 / Web Origin。

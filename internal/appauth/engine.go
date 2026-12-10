@@ -220,6 +220,22 @@ func (e *Engine) StartSync(ctx context.Context, interval time.Duration) {
 	}()
 }
 
+// ActiveApps 返回内存快照中启用状态的应用（只读）。webhook 分发等后台组件每次读取，
+// 因此控制台的增删改、启停会在一次 Reload 后生效，无需重启网关。
+func (e *Engine) ActiveApps() []*App {
+	s := e.snap.Load()
+	if s == nil {
+		return nil
+	}
+	out := make([]*App, 0, len(s.apps))
+	for _, rt := range s.apps {
+		if rt.app != nil && rt.app.Status == 1 {
+			out = append(out, rt.app)
+		}
+	}
+	return out
+}
+
 // GetApp 从内存快照读取应用信息（只读）。
 func (e *Engine) GetApp(appID string) *App {
 	s := e.snap.Load()

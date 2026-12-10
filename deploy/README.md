@@ -212,9 +212,11 @@ S3_ACCESS_KEY=rustfsadmin S3_SECRET_KEY=<RUSTFS_SECRET_KEY> \
 GO-IM 可以作为 IM 通道接入其他应用：接入方后端通过服务端 API（`/server/v1/*`）导入用户、签发令牌、管理群、发消息和信令，并接收 webhook。
 说明见 `docs/16-integration-guide.md`。登记一个接入方需要两步：
 
-1. 在配置的 `gateway.server_api.apps` 里加上 `{"app_id": "...", "webhook_url": "...", "webhook_events": [...]}`。
-2. 提供密钥 `GOIM_APP_<APP_ID>_SECRET`（及可选的 `GOIM_APP_<APP_ID>_WEBHOOK_SECRET`，`<APP_ID>` 大写）：
-   Docker 写进 compose 同目录的 `apps.env`；Kubernetes 放进 Secret `goim-apps`（gateway 通过 `envFrom` 读取）。然后重启 gateway。
+全部在管理后台 `/console/` 完成，不需要改配置文件、环境变量或重启网关：
+
+1. 创建应用（记下 `app_id`），设置 `webhook_url`、`webhook_secret`（配置回调地址时必填）、`webhook_events`、`before_send_url`。
+2. 在应用的 API Key 页创建凭证，`secret` 只显示一次，交给接入方后端保管。
+3. 配置里的 `gateway.server_api` 节点与 `GOIM_APP_*` 环境变量已移除，可直接删除；残留了 `apps` 时网关只打印告警。
 
 接入方的部署说明由接入方提供。例如 Paircast（一起看）的服务端在 Paircast 仓库的 `server/`。
 

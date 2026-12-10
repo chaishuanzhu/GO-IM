@@ -49,11 +49,10 @@ type App struct {
 	pprofServer   *http.Server            // pprof 禁用时为 nil
 	router        *gateway.Router         // 用于清理（去重缓存、限流器）
 	metrics       *observability.Metrics  // Prometheus 指标记录器
-	serverAPI     *serverapi.API          // 未配置 server_api.apps 时为 nil
-	serverApps    *serverapi.Registry
-	appAuth       *appauth.Engine    // 多应用双通道准入校验引擎
-	consoleAPI    *console.API       // 多应用管理后台 API（/console/v1/*）
-	webhooks      *webhook.Publisher // 没有接入方配置 webhook_url 时为 nil
+	serverAPI     *serverapi.API          // 无 MySQL 时为 nil
+	appAuth       *appauth.Engine         // 多应用双通道准入校验引擎
+	consoleAPI    *console.API            // 多应用管理后台 API（/console/v1/*）
+	webhooks      *webhook.Publisher      // 接入方事件发布（无启用应用时自动空转）
 	webhookDisp   *webhook.Dispatcher
 	grpcHandler   *gateway.GrpcGatewayServer // 多网关禁用时为 nil；用于挂接推送 Offline hook
 	pushCancel    context.CancelFunc         // 推送 Dispatcher 取消
@@ -291,15 +290,30 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		groupStore = gateway.NewInMemoryGroupStore(snow)
 		log.Printf("[main] using in-memory group store")
 	}
-	// --- 接入方 webhook 与发送前回调 ---
-	webhooks, webhookDispatcher := setupWebhooks(cfg, rdb)
-	if webhooks != nil {
-		groupStore = webhook.WrapGroupStore(groupStore, webhooks)
-		router.SetMessageEvents(webhook.MessageEvents{P: webhooks})
+	// --- 多应用双通道准入校验（应用、API Key、webhook 都在控制台创建，由此引擎读取） ---
+	var appAuthStore appauth.Store
+	if mysqlStore != nil {
+		var sErr error
+		appAuthStore, sErr = appauth.NewMySQLStore(mysqlStore.DB(), appauth.NewSecretBox(cfg.Gateway.Console.MasterKey))
+		if sErr != nil {
+			return nil, fmt.Errorf("init appauth mysql store: %w", sErr)
+		}
+	} else {
+		appAuthStore = appauth.NewMemoryStore()
 	}
-	if hook := setupBeforeSend(cfg); hook != nil {
-		router.SetBeforeSend(hook)
-	}
+	appAuthEng := appauth.NewEngine(appAuthStore, cfg.Gateway.AppAuth.Mode, rdb)
+	appAuthEng.SetKickAppHook(func(appID string) {
+		n := hub.KickByApp(appID, "app disabled")
+		if n > 0 {
+			log.Printf("[appauth] kicked %d local connection(s) for disabled app %s", n, appID)
+		}
+	})
+
+	// --- 接入方 webhook 与发送前回调（配置来自控制台应用，每次读取最新值） ---
+	webhooks, webhookDispatcher := setupWebhooks(cfg, rdb, appAuthEng)
+	groupStore = webhook.WrapGroupStore(groupStore, webhooks)
+	router.SetMessageEvents(webhook.MessageEvents{P: webhooks})
+	router.SetBeforeSend(setupBeforeSend(appAuthEng))
 	router.SetGroupStore(groupStore)
 
 	// --- 去重 Redis 持久化 ---
@@ -369,9 +383,7 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		log.Printf("[main] moderation: in-memory store (no MySQL), blocks and reports are lost on restart")
 	}
 	modSvc := moderation.NewService(modStore)
-	if webhooks != nil {
-		modSvc.OnReport(webhook.ReportHook(webhooks))
-	}
+	modSvc.OnReport(webhook.ReportHook(webhooks))
 	server.SetModeration(modSvc)
 	router.SetBlockChecker(modSvc)
 	if grpcForwarder != nil {
@@ -394,27 +406,9 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		log.Printf("[main] direct upload disabled (object_storage.public_endpoint not set), clients use POST /upload")
 	}
 
-	// --- 接入方服务端 API(/server/v1/*) ---
-	// --- 多应用双通道准入校验与管理后台（/console/v1/*） ---
-	var appAuthStore appauth.Store
-	if mysqlStore != nil {
-		var sErr error
-		appAuthStore, sErr = appauth.NewMySQLStore(mysqlStore.DB(), appauth.NewSecretBox(cfg.Gateway.Console.MasterKey))
-		if sErr != nil {
-			return nil, fmt.Errorf("init appauth mysql store: %w", sErr)
-		}
-	} else {
-		appAuthStore = appauth.NewMemoryStore()
-	}
-	appAuthEng := appauth.NewEngine(appAuthStore, cfg.Gateway.AppAuth.Mode, rdb)
-	appAuthEng.SetKickAppHook(func(appID string) {
-		n := hub.KickByApp(appID, "app disabled")
-		if n > 0 {
-			log.Printf("[appauth] kicked %d local connection(s) for disabled app %s", n, appID)
-		}
-	})
 	server.SetAppAuth(appAuthEng)
 
+	// --- 管理后台（/console/v1/*） ---
 	var consoleAPI *console.API
 	if cfg.Gateway.Console.Enabled {
 		cSecret := cfg.Gateway.Console.JWTSecret
@@ -444,16 +438,11 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		})
 	}
 
-	serverAPI, serverApps, err := setupServerAPI(cfg, mysqlStore, rdb, groupStore, server, router, modSvc, appAuthEng)
-	if err != nil {
-		return nil, fmt.Errorf("server api: %w", err)
-	}
+	// --- 接入方服务端 API(/server/v1/*)，凭证来自控制台 ---
+	serverAPI := setupServerAPI(cfg, mysqlStore, rdb, groupStore, server, router, modSvc, appAuthEng)
 
-	var webhookPresence func(string)
-	if webhooks != nil {
-		webhookPresence = webhook.PresenceHook(webhooks, hub)
-		hub.SetPresenceHook(webhookPresence)
-	}
+	webhookPresence := webhook.PresenceHook(webhooks, hub)
+	hub.SetPresenceHook(webhookPresence)
 
 	// 在线状态:有 Redis 时每个网关维护一张位图(im:online:{node}),查询时合并所有网关。
 	if rdb != nil {
@@ -467,9 +456,7 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		rp := gateway.NewRedisPresence(rdb, hub, node)
 		hub.SetPresenceHook(func(uid string) {
 			rp.Changed(context.Background(), uid)
-			if webhooks != nil {
-				webhookPresence(uid)
-			}
+			webhookPresence(uid)
 		})
 		server.SetPresence(rp)
 		log.Printf("[main] presence: redis bitmap (node=%s)", node)
@@ -652,7 +639,6 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		router:        router,
 		metrics:       metrics,
 		serverAPI:     serverAPI,
-		serverApps:    serverApps,
 		appAuth:       appAuthEng,
 		consoleAPI:    consoleAPI,
 		webhooks:      webhooks,
@@ -867,18 +853,13 @@ func (app *App) Run(ctx context.Context) error {
 		mux.Handle("/swagger/", openapi.Handler("/swagger/"))
 	}
 
-	if app.webhooks != nil {
-		app.webhooks.Start(ctx)
-		app.webhookDisp.Start(ctx)
-	}
+	app.webhooks.Start(ctx)
+	app.webhookDisp.Start(ctx)
 
-	// 接入方业务后端调用的服务端 API(app_id + HMAC / API Key)。
+	// 接入方业务后端调用的服务端 API(app_id + HMAC / API Key，凭证来自控制台)。
 	if app.serverAPI != nil {
 		for _, route := range app.serverAPI.Routes() {
 			mux.Handle(route, app.serverAPI)
-		}
-		if app.serverApps != nil {
-			app.serverApps.StartRefresh(ctx)
 		}
 	}
 

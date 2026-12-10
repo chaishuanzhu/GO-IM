@@ -283,6 +283,7 @@ func (s *MySQLStore) CreateApp(ctx context.Context, a *App) error {
 	if a.MultiDevice == "" {
 		a.MultiDevice = "per_platform"
 	}
+	a.SyncSecretFlags()
 	whEnc, err := s.box.Encrypt(a.WebhookSecret)
 	if err != nil {
 		return err
@@ -328,6 +329,7 @@ func (s *MySQLStore) scanApp(row interface{ Scan(dest ...any) error }) (*App, er
 			a.WebhookSecret = plain
 		}
 	}
+	a.SyncSecretFlags()
 	return &a, nil
 }
 
@@ -368,6 +370,7 @@ func (s *MySQLStore) CountAppsByOwner(ctx context.Context, ownerID int64) (int, 
 
 func (s *MySQLStore) UpdateApp(ctx context.Context, a *App) error {
 	a.UpdatedAt = time.Now().Unix()
+	defer a.SyncSecretFlags()
 	if a.WebhookSecret != "" {
 		whEnc, err := s.box.Encrypt(a.WebhookSecret)
 		if err != nil {

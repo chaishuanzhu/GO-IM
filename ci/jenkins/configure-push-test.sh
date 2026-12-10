@@ -79,13 +79,9 @@ with open(path) as f:
     d = json.load(f)
 c = d["spec"]["template"]["spec"]["containers"][0]
 env_from = c.setdefault("envFrom", [])
-env_from[:] = [e for e in env_from if ((e.get("secretRef") or {}).get("name")) != "goim-push"]
-names = {((e.get("secretRef") or {}).get("name")) for e in env_from}
+# 接入方凭证已改为控制台管理，不再需要 goim-apps；顺带移除旧部署里残留的挂载。
+env_from[:] = [e for e in env_from if ((e.get("secretRef") or {}).get("name")) not in ("goim-push", "goim-apps")]
 changed = False
-for name in ("goim-apps",):
-    if name not in names:
-        env_from.append({"secretRef": {"name": name, "optional": True}})
-        changed = True
 env = c.setdefault("env", [])
 by_name = {e.get("name"): e for e in env if isinstance(e, dict) and e.get("name")}
 def ensure(name, value=None, secret_key=None):

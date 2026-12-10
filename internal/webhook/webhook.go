@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"slices"
 	"time"
 )
 
@@ -61,6 +62,14 @@ type Target struct {
 	Events []string
 }
 
+// TargetSource 返回当前应接收回调的接入方。接入方来自控制台（appauth），每次调用读取最新配置，
+// 因此新建 / 修改 / 停用应用后无需重启网关。
+type TargetSource func() []Target
+
+func sameTarget(a, b Target) bool {
+	return a.AppID == b.AppID && a.URL == b.URL && a.Secret == b.Secret && slices.Equal(a.Events, b.Events)
+}
+
 func (t Target) wants(typ string) bool {
 	if len(t.Events) == 0 {
 		return true
@@ -83,14 +92,14 @@ type pending struct {
 
 // Publisher 发布事件。Publish 从不阻塞，缓冲满时丢弃并记日志。
 type Publisher struct {
-	targets []Target
+	targets TargetSource
 	queue   Queue
 	ch      chan pending
 	now     func() time.Time
 }
 
 // NewPublisher 创建发布者，调用 Start 后才真正写入队列。
-func NewPublisher(targets []Target, queue Queue) *Publisher {
+func NewPublisher(targets TargetSource, queue Queue) *Publisher {
 	return &Publisher{targets: targets, queue: queue, ch: make(chan pending, publishBuffer), now: time.Now}
 }
 
@@ -121,6 +130,15 @@ func (p *Publisher) Publish(typ string, data any) {
 	if p == nil {
 		return
 	}
+	var matched []Target
+	for _, t := range p.targets() {
+		if t.URL != "" && t.wants(typ) {
+			matched = append(matched, t)
+		}
+	}
+	if len(matched) == 0 {
+		return
+	}
 	raw, err := json.Marshal(data)
 	if err != nil {
 		log.Printf("[webhook] marshal %s: %v", typ, err)
@@ -128,10 +146,7 @@ func (p *Publisher) Publish(typ string, data any) {
 	}
 	now := p.now()
 	id := newEventID()
-	for _, t := range p.targets {
-		if !t.wants(typ) {
-			continue
-		}
+	for _, t := range matched {
 		body, _ := json.Marshal(Event{ID: id, Type: typ, AppID: t.AppID, Timestamp: now.UnixMilli(), Data: raw})
 		select {
 		case p.ch <- pending{app: t.AppID, d: delivery{ID: id, Type: typ, Body: body, First: now.UnixMilli()}}:

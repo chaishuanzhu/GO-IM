@@ -1,9 +1,9 @@
 package main
 
 import (
-	"context"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/im/configs"
@@ -15,41 +15,24 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// setupServerAPI 在配置了 server_api.apps 或启用多应用后台时创建服务端 API；需要 MySQL（外部用户映射与令牌版本）。
+// setupServerAPI 创建服务端 API（/server/v1/*）。接入方凭证（应用 + API Key）来自控制台（appauth），
+// 需要 MySQL（外部用户映射与令牌版本）。
 func setupServerAPI(cfg *configs.Config, mysqlStore *repo.MySQLStore, rdb *redis.Client,
-	groups gateway.GroupStore, server *gateway.Server, router *gateway.Router, mod serverapi.Moderation, appAuth *appauth.Engine) (*serverapi.API, *serverapi.Registry, error) {
-	sc := cfg.Gateway.ServerAPI
-	if len(sc.Apps) == 0 && appAuth == nil {
-		return nil, nil, nil
+	groups gateway.GroupStore, server *gateway.Server, router *gateway.Router, mod serverapi.Moderation, appAuth *appauth.Engine) *serverapi.API {
+	if cfg.Gateway.HasLegacyApps() {
+		log.Printf("[main] WARNING: gateway.server_api 中的 apps 已不再读取；请在管理后台 /console/ 创建应用与 API Key，并删除 server_api 配置节点")
 	}
 	if mysqlStore == nil {
-		if len(sc.Apps) > 0 {
-			log.Printf("[main] server api disabled: it needs MySQL")
-		}
-		return nil, nil, nil
-	}
-	apps := serverapi.NewRegistry(sc.Apps)
-	if apps.Len() > 0 {
-		store, err := serverapi.NewAppStore(mysqlStore.DB())
-		if err != nil {
-			return nil, nil, err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := apps.AttachStore(ctx, store); err != nil {
-			return nil, nil, err
-		}
+		log.Printf("[main] server api disabled: it needs MySQL")
+		return nil
 	}
 	var nonces serverapi.NonceStore = &serverapi.MemoryNonceStore{}
 	if rdb != nil {
 		nonces = serverapi.RedisNonceStore{RDB: rdb}
 	}
-	maxTTL := time.Duration(sc.MaxTokenTTL)
-	if maxTTL <= 0 {
-		maxTTL = time.Duration(cfg.JWT.Expiration)
-	}
+	// users/token 的最长有效期与登录令牌一致（jwt.expiration）。
+	maxTTL := time.Duration(cfg.JWT.Expiration)
 	deps := serverapi.Deps{
-		Apps:        apps,
 		AppAuth:     appAuth,
 		Nonces:      nonces,
 		Users:       mysqlStore,
@@ -62,31 +45,13 @@ func setupServerAPI(cfg *configs.Config, mysqlStore *repo.MySQLStore, rdb *redis
 	if avatars := server.Avatars(); avatars != nil {
 		deps.Files = avatars
 	}
-	api := serverapi.New(deps)
-	log.Printf("[main] server api enabled (static apps=%d, dynamic appauth=%v)", apps.Len(), appAuth != nil)
-	return api, apps, nil
+	log.Printf("[main] server api enabled (credentials from console)")
+	return serverapi.New(deps)
 }
 
-// setupWebhooks 为配置了 webhook_url 的接入方创建事件发布与投递（有 Redis 时用 Redis Stream，多网关共享）。
-func setupWebhooks(cfg *configs.Config, rdb *redis.Client) (*webhook.Publisher, *webhook.Dispatcher) {
-	var targets []webhook.Target
-	for _, a := range cfg.Gateway.ServerAPI.Apps {
-		if a.AppID == "" || a.WebhookURL == "" {
-			continue
-		}
-		secret := a.WebhookSecret
-		if secret == "" {
-			secret = a.Secret
-		}
-		if secret == "" {
-			log.Printf("[main] webhook for %s skipped: no webhook_secret or secret", a.AppID)
-			continue
-		}
-		targets = append(targets, webhook.Target{AppID: a.AppID, URL: a.WebhookURL, Secret: secret, Events: a.WebhookEvents})
-	}
-	if len(targets) == 0 {
-		return nil, nil
-	}
+// setupWebhooks 创建接入方事件发布与投递。接入方来自控制台（webhook_url / webhook_secret / webhook_events），
+// 每次读取最新配置，新建、修改或停用应用后无需重启。有 Redis 时事件存 Redis Stream（多网关共享），否则在进程内存中排队。
+func setupWebhooks(cfg *configs.Config, rdb *redis.Client, eng *appauth.Engine) (*webhook.Publisher, *webhook.Dispatcher) {
 	var queue webhook.Queue = webhook.NewMemoryQueue()
 	if rdb != nil {
 		consumer := cfg.Gateway.Grpc.NodeID
@@ -94,30 +59,49 @@ func setupWebhooks(cfg *configs.Config, rdb *redis.Client) (*webhook.Publisher, 
 			consumer, _ = os.Hostname()
 		}
 		queue = webhook.NewRedisQueue(rdb, consumer)
-		log.Printf("[main] webhooks: %d app(s), Redis Stream queue (consumer=%s)", len(targets), consumer)
+		log.Printf("[main] webhooks: console-managed apps, Redis Stream queue (consumer=%s)", consumer)
 	} else {
-		log.Printf("[main] webhooks: %d app(s), in-memory queue (lost on restart)", len(targets))
+		log.Printf("[main] webhooks: console-managed apps, in-memory queue (lost on restart)")
 	}
+	targets := webhookTargets(eng)
 	return webhook.NewPublisher(targets, queue), webhook.NewDispatcher(targets, queue)
 }
 
-// setupBeforeSend 返回第一个配置了 before_send_url 的接入方的回调。
-func setupBeforeSend(cfg *configs.Config) gateway.BeforeSendHook {
-	var hook gateway.BeforeSendHook
-	for _, a := range cfg.Gateway.ServerAPI.Apps {
-		if a.BeforeSendURL == "" {
-			continue
+// webhookTargets 返回启用中且配置了 webhook_url 的应用。未设置 webhook_secret 的应用无法签名，跳过。
+func webhookTargets(eng *appauth.Engine) webhook.TargetSource {
+	return func() []webhook.Target {
+		apps := eng.ActiveApps()
+		out := make([]webhook.Target, 0, len(apps))
+		for _, a := range apps {
+			if a.WebhookURL == "" || a.WebhookSecret == "" {
+				continue
+			}
+			out = append(out, webhook.Target{AppID: a.AppID, URL: a.WebhookURL, Secret: a.WebhookSecret, Events: splitEvents(a.WebhookEvents)})
 		}
-		if hook != nil {
-			log.Printf("[main] before_send for %s ignored: only one app may set before_send_url", a.AppID)
-			continue
-		}
-		secret := a.WebhookSecret
-		if secret == "" {
-			secret = a.Secret
-		}
-		hook = webhook.NewBeforeSend(a.BeforeSendURL, secret, time.Duration(a.BeforeSendTimeout))
-		log.Printf("[main] before_send enabled for %s", a.AppID)
+		return out
 	}
-	return hook
+}
+
+// splitEvents 把控制台里逗号分隔的事件列表拆开；空 = 订阅全部。
+func splitEvents(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// setupBeforeSend 按发送方所属应用选择 before_send_url（控制台配置），未配置的应用直接放行。
+func setupBeforeSend(eng *appauth.Engine) gateway.BeforeSendHook {
+	return &webhook.AppHooks{
+		Lookup: func(appID string) (webhook.HookConfig, bool) {
+			a := eng.GetApp(appID)
+			if a == nil || a.Status != 1 {
+				return webhook.HookConfig{}, false
+			}
+			return webhook.HookConfig{URL: a.BeforeSendURL, Secret: a.WebhookSecret}, true
+		},
+	}
 }

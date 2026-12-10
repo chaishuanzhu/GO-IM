@@ -131,16 +131,16 @@ POST /server/v1/<path> → API.ServeHTTP → authenticate: X-App-Id + X-Timestam
                → users/import|token|revoke|disable|delete, groups/create|get|members/add|members/remove|dismiss, messages/send, signals/send, tokens/verify, reports/list|get|resolve
                → users/import with avatar_file_id (must be the user's own ready image) marks the file public (/avatar/{id}); reports/resolve ban = SetAccountDisabled + MarkBanned (app handles its own admins)
                → users referenced by {uid} or {external_id} (users.external_id, per app); system sender = sys:<app_id> (skips block / membership checks)
-               → secrets only from env GOIM_APP_<ID>_SECRET / _WEBHOOK_SECRET (Docker: optional apps.env; k8s: optional Secret goim-apps via envFrom); apps table (secret hash + status, 0 = disabled) refreshed every 30 s
+               → credentials are console-managed only: appauth apps + app_api_keys (HMAC, X-Key-Id optional); no static config or env secrets; engine snapshot reloads on console change (NotifyReload) and every 15 s
                → Server.IssueToken / VerifyToken / RevokeTokens (token_version) / SetAccountDisabled / DeleteAccount; Router.SendMessage / SendSignal / NotifyGroup
 
-# Webhooks (internal/webhook; Kafka transport not implemented)
+# Webhooks (internal/webhook; Kafka transport not implemented; targets = console apps via appauth.Engine.ActiveApps, Dispatcher reconciles every 5 s)
 Router persistAsync → MessageEvents.MessageSent; recall → MessageRecalled; WrapGroupStore → member_joined / member_left / dismissed;
 presence hook → user.online / offline; moderation.OnReport → report.created
                → Publisher (non-blocking, 10k buffer) → Queue: Redis Stream im:webhook:{app} (group "dispatch", XAUTOCLAIM after 2 min) or memory
                → Dispatcher POST, headers X-IM-Event / X-IM-Delivery / X-IM-Timestamp / X-IM-Signature = hex(HMAC(secret, TS\nBODY))
                → non-2xx / 5 s timeout → retry ZSET + payload HASH (Lua claim), backoff 2^n s capped at 1 h, for 24 h → dead LIST
-before_send_url → Router.rejectedByHook (after the block check in chat / forward) → sync POST, {"allow":false} → ACK {"error":"rejected"}; fails open
+before_send_url (per app: sender's connection X-App-Id → AppHooks) → Router.rejectedByHook (after the block check in chat / forward) → sync POST, {"allow":false} → ACK {"error":"rejected"}; fails open
 
 # Integrating apps — e.g. Paircast (server lives in the Paircast repo, server/)
 App backend → pkg/imserver (separate Go module github.com/chaishuanzhu/GO-IM/pkg/imserver, stdlib only; main module uses it via replace ./pkg/imserver)
@@ -173,7 +173,7 @@ routeOrStoreOffline → HashRing.Get(targetUID) → if peer owns: GrpcForwarder.
 | `GnetHandler` | `internal/gateway/gnet_handler.go` | gnet `EventHandler`: `OnOpen` (pending state), `OnClose` (cleanup), `OnTraffic` (frame decode + dispatch). Also: `WorkerPool`, heartbeat checker, `connMap` (gnet.Conn → *Client). |
 | `server_ws.go` | `internal/gateway/server_ws.go` | WebSocket-specific code: `HandleWS`, `wsReadPump`, `wsPingLoop`. Extracted from server.go and client.go. |
 | `proto.Message` | `api/proto/message.pb.go` (generated) | Protobuf-generated message struct for all communication — control (heartbeat/ACK/login) and data (chat) share the same shape. `Cmd` field discriminates. Constants and `Validate()` in `api/proto/message.go`. |
-| `serverapi.API` | `internal/serverapi/` | Server API for embedding apps (`/server/v1/*`): HMAC auth + nonce store (`auth.go`), app registry + `apps` table (`apps.go`), handlers (`api.go`). |
+| `serverapi.API` | `internal/serverapi/` | Server API for embedding apps (`/server/v1/*`): HMAC auth against appauth API keys + nonce store (`auth.go`), handlers (`api.go`). |
 | `webhook` | `internal/webhook/` | `Publisher` + `Queue` (Redis Stream / memory) + `Dispatcher` (signed POST, retries, dead letters) + event adapters (`events.go`) + synchronous `BeforeSend`. |
 | `imserver.Client` | `pkg/imserver/` | Public Go SDK (own module `github.com/chaishuanzhu/GO-IM/pkg/imserver`, stdlib only) for the server API (signing, every endpoint) and webhook verification (`VerifyWebhook`, `ParseWebhook`). |
 | `snowflake.Generator` | `internal/pkg/snowflake/snowflake.go` | Globally unique, time-sortable message IDs |
@@ -335,7 +335,7 @@ Default config values:
 - Admins: `admin_uids: []` (promoted at startup), `admin_email: ""` (non-empty and unregistered → auto-created admin, initial password emailed, forced change on first login). Role is baked into the JWT at login, so changes need a re-login
 - Mail: `enabled: false`; SMTP host/port/username/from in config, password only via env `GOIM_MAIL_PASSWORD` (k8s Secret `goim-infra` key `MAIL_PASSWORD`). Port 465 = implicit TLS, others STARTTLS. Without mail, codes are logged in dev_mode and the code endpoints return 503 otherwise
 - Object storage: `enabled: false` (in-memory fallback), endpoint `localhost:9000`, bucket `im-files`, max_upload 10MB
-- Server API: `server_api.apps: []` (empty, or no app with a secret = `/server/v1/*` not mounted); each app has `app_id`, optional `webhook_url` / `webhook_events` / `before_send_url` / `before_send_timeout`; secrets only via env `GOIM_APP_<ID>_SECRET` / `GOIM_APP_<ID>_WEBHOOK_SECRET`; `max_token_ttl` defaults to `jwt.expiration`. Needs MySQL
+- Server API: no `server_api` config node. Apps, API keys, `webhook_url` / `webhook_secret` / `webhook_events` / `before_send_url` are created in the console (`/console/`); users/token TTL cap = `jwt.expiration`. A legacy `server_api.apps` key only logs a warning. Needs MySQL
 - Push (offline FCM/APNs for first-party client): `push.enabled: false` by default; `include_body`, `debounce_sec`, `rate_per_min`, FCM project / APNs topic·production; secrets via `GOIM_FCM_CREDENTIALS[_FILE]`, `GOIM_APNS_P12[_FILE]`, `GOIM_APNS_P12_PASSWORD`. HTTP `/device/push-token`. See `docs/17-client-sdk.md` §8
 - Stability: `max_connections: 0` (unlimited), HTTP timeouts (read 10s, write 10s, idle 120s), `shutdown_timeout: 30s`, `pprof_enabled: false`, `swagger_enabled: true` (Swagger UI at `/swagger/`, spec embedded from `api/openapi/openapi.yaml`; off in the deploy configs). Every route added in `cmd/gateway/main.go` must also be added to the spec — `go test ./api/openapi/` fails otherwise
 

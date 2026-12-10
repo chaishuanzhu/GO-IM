@@ -30,7 +30,7 @@ tags:
   - name: 系统
   - name: 服务端 API
     description: |
-      接入方业务后端调用（`server_api.apps`），不用用户 token。请求头带 `X-App-Id`、`X-Timestamp`（Unix 秒）、`X-Nonce`（≤ 64 字符，5 分钟内不可重复）、
+      接入方业务后端调用（应用与 API Key 在管理后台创建），不用用户 token。请求头带 `X-App-Id`、`X-Timestamp`（Unix 秒）、`X-Nonce`（≤ 64 字符，5 分钟内不可重复）、
       `X-Signature` = hex(HMAC-SHA256(secret, METHOD + "\n" + PATH + "\n" + TIMESTAMP + "\n" + NONCE + "\n" + BODY))。
       请求与响应均为 JSON，错误为 `{"error":"..."}`。用户用 `{"uid"}` 或 `{"external_id"}` 指定。
   - name: 管理
@@ -1821,7 +1821,7 @@ paths:
     post:
       tags: [服务端 API]
       summary: 签发 IM 令牌
-      description: 为用户签发与 `/login` 相同的 JWT，客户端用它连接 `/ws`、调用其余 HTTP 接口。`ttl_seconds` 为 0 时用 `server_api.max_token_ttl`。
+      description: 为用户签发与 `/login` 相同的 JWT，客户端用它连接 `/ws`、调用其余 HTTP 接口。`ttl_seconds` 为 0 时用 `jwt.expiration`（也是最长有效期）。
       security: [{ appId: [], appTimestamp: [], appNonce: [], appSignature: [] }]
       requestBody:
         required: true

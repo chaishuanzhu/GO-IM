@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -550,6 +551,9 @@ func (a *API) handleCreateApp(w http.ResponseWriter, r *http.Request, actor *app
 		AllowClientRegister bool   `json:"allow_client_register"`
 		MultiDevice         string `json:"multi_device"`
 		WebhookURL          string `json:"webhook_url"`
+		WebhookSecret       string `json:"webhook_secret"`
+		WebhookEvents       string `json:"webhook_events"`
+		BeforeSendURL       string `json:"before_send_url"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -584,6 +588,13 @@ func (a *API) handleCreateApp(w http.ResponseWriter, r *http.Request, actor *app
 		AllowClientRegister: req.AllowClientRegister,
 		MultiDevice:         md,
 		WebhookURL:          strings.TrimSpace(req.WebhookURL),
+		WebhookSecret:       strings.TrimSpace(req.WebhookSecret),
+		WebhookEvents:       strings.TrimSpace(req.WebhookEvents),
+		BeforeSendURL:       strings.TrimSpace(req.BeforeSendURL),
+	}
+	if msg := validateWebhookConfig(ap); msg != "" {
+		writeErr(w, http.StatusBadRequest, msg)
+		return
 	}
 	if err := a.store.CreateApp(r.Context(), ap); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -615,6 +626,7 @@ func (a *API) handleUpdateApp(w http.ResponseWriter, r *http.Request, actor *app
 		AllowClientRegister *bool   `json:"allow_client_register"`
 		MultiDevice         *string `json:"multi_device"`
 		WebhookURL          *string `json:"webhook_url"`
+		WebhookSecret       *string `json:"webhook_secret"` // 只写：留空或不传则保持原密钥
 		WebhookEvents       *string `json:"webhook_events"`
 		BeforeSendURL       *string `json:"before_send_url"`
 	}
@@ -650,6 +662,13 @@ func (a *API) handleUpdateApp(w http.ResponseWriter, r *http.Request, actor *app
 	}
 	if req.BeforeSendURL != nil {
 		app.BeforeSendURL = strings.TrimSpace(*req.BeforeSendURL)
+	}
+	if req.WebhookSecret != nil && strings.TrimSpace(*req.WebhookSecret) != "" {
+		app.WebhookSecret = strings.TrimSpace(*req.WebhookSecret)
+	}
+	if msg := validateWebhookConfig(app); msg != "" {
+		writeErr(w, http.StatusBadRequest, msg)
+		return
 	}
 
 	if err := a.store.UpdateApp(r.Context(), app); err != nil {
@@ -960,6 +979,24 @@ func (a *API) audit(ctx context.Context, cat, actor, action, appID, target, resu
 		Result:   result,
 		Detail:   detail,
 	})
+}
+
+// validateWebhookConfig 校验回调配置：地址必须是 http(s) URL；配置了 webhook_url 或 before_send_url 时必须有签名密钥
+// （接入方靠它验证回调来自网关）。返回空串表示通过。
+func validateWebhookConfig(app *appauth.App) string {
+	for _, u := range []string{app.WebhookURL, app.BeforeSendURL} {
+		if u == "" {
+			continue
+		}
+		parsed, err := url.Parse(u)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return "webhook_url / before_send_url must be an http(s) URL"
+		}
+	}
+	if (app.WebhookURL != "" || app.BeforeSendURL != "") && app.WebhookSecret == "" {
+		return "webhook_secret is required when webhook_url or before_send_url is set"
+	}
+	return ""
 }
 
 func decodeJSON(r *http.Request, dst any) error {

@@ -100,10 +100,6 @@ services:
   gateway:
     <<: *restart
     image: 870027381/go-im-gateway:${GOIM_TAG:-latest}
-    # 接入方密钥（GOIM_APP_<APP_ID>_SECRET / _WEBHOOK_SECRET），见 docs/16-integration-guide.md；没有接入方时不需要这个文件
-    env_file:
-      - path: apps.env
-        required: false
     environment:
       GOIM_MAIL_PASSWORD: ${MAIL_PASSWORD:-}
     ports:

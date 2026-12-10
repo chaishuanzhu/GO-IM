@@ -74,8 +74,9 @@ func TestPublishAndDeliverSigned(t *testing.T) {
 		{AppID: "b", URL: rcv.srv.URL, Secret: "whsec", Events: []string{EventUserOnline}},
 	}
 	q := NewMemoryQueue()
-	p := NewPublisher(targets, q)
-	d := NewDispatcher(targets, q)
+	src := func() []Target { return targets }
+	p := NewPublisher(src, q)
+	d := NewDispatcher(src, q)
 	d.poll = 20 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -99,7 +100,7 @@ func TestDeliverRetriesThenDeadLetters(t *testing.T) {
 	rcv := newReceiver(t, "s")
 	target := Target{AppID: "a", URL: rcv.srv.URL, Secret: "s"}
 	q := NewMemoryQueue()
-	d := NewDispatcher([]Target{target}, q)
+	d := NewDispatcher(func() []Target { return []Target{target} }, q)
 	now := time.Now()
 	d.now = func() time.Time { return now }
 	ctx := context.Background()
@@ -182,7 +183,7 @@ func TestRedisQueue(t *testing.T) {
 func TestGroupStoreEvents(t *testing.T) {
 	snow, _ := snowflake.New(1)
 	q := NewMemoryQueue()
-	p := NewPublisher([]Target{{AppID: "a", URL: "x", Secret: "s"}}, q)
+	p := NewPublisher(func() []Target { return []Target{{AppID: "a", URL: "x", Secret: "s"}} }, q)
 	gs := WrapGroupStore(gateway.NewInMemoryGroupStore(snow), p)
 	ctx := context.Background()
 
@@ -251,5 +252,82 @@ func TestBeforeSend(t *testing.T) {
 	}
 	if ok, _ := NewBeforeSend("http://127.0.0.1:1", "s", 50*time.Millisecond).BeforeSend(ctx, msg); !ok {
 		t.Error("connection error should fail open")
+	}
+}
+
+// TestReconcileFollowsConsoleConfig 验证接入方增删改后投递协程随之启停 / 重启（无需重启网关）。
+func TestReconcileFollowsConsoleConfig(t *testing.T) {
+	var mu sync.Mutex
+	current := []Target{{AppID: "a", URL: "http://a.example", Secret: "s"}}
+	src := func() []Target {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]Target(nil), current...)
+	}
+	set := func(ts ...Target) {
+		mu.Lock()
+		defer mu.Unlock()
+		current = ts
+	}
+	running := func(d *Dispatcher) map[string]Target {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		out := make(map[string]Target)
+		for id, r := range d.running {
+			out[id] = r.target
+		}
+		return out
+	}
+
+	d := NewDispatcher(src, NewMemoryQueue())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d.Reconcile(ctx)
+	if got := running(d); len(got) != 1 || got["a"].URL != "http://a.example" {
+		t.Fatalf("after create: %+v", got)
+	}
+
+	set(Target{AppID: "a", URL: "http://a.example/v2", Secret: "s"}, Target{AppID: "b", URL: "http://b.example", Secret: "t"})
+	d.Reconcile(ctx)
+	if got := running(d); len(got) != 2 || got["a"].URL != "http://a.example/v2" || got["b"].Secret != "t" {
+		t.Fatalf("after edit: %+v", got)
+	}
+
+	// 停用 / 删除（不再出现在目标里）即停止；无 URL 的不启动
+	set(Target{AppID: "b", URL: "", Secret: "t"})
+	d.Reconcile(ctx)
+	if got := running(d); len(got) != 0 {
+		t.Fatalf("after disable: %+v", got)
+	}
+}
+
+// TestAppHooksPerApp 验证 before_send 只对配置了回调的应用生效，且按发送方所属应用选择。
+func TestAppHooksPerApp(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := imserver.VerifyWebhook(r, "s"); err != nil {
+			http.Error(w, "sig", http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`{"allow":false,"reason":"blocked by app a"}`))
+	}))
+	defer srv.Close()
+
+	hooks := &AppHooks{Lookup: func(appID string) (HookConfig, bool) {
+		if appID == "a" {
+			return HookConfig{URL: srv.URL, Secret: "s"}, true
+		}
+		return HookConfig{}, false
+	}}
+	ctx := context.Background()
+	msg := &proto.Message{From: "u1", To: "u2", Content: "hi"}
+
+	if ok, reason := hooks.BeforeSend(ctx, "a", msg); ok || reason != "blocked by app a" {
+		t.Fatalf("app a: %v %q", ok, reason)
+	}
+	if ok, _ := hooks.BeforeSend(ctx, "b", msg); !ok {
+		t.Fatal("app without before_send_url must allow")
+	}
+	if ok, _ := hooks.BeforeSend(ctx, "", msg); !ok {
+		t.Fatal("unauthenticated connection must allow")
 	}
 }

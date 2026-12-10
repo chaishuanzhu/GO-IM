@@ -1,6 +1,7 @@
 package configs
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -42,5 +43,25 @@ func TestLoadLegacyConfigKeepsBatchDefaults(t *testing.T) {
 		cfg.Gateway.PersistBatchSize != 200 ||
 		cfg.Gateway.PersistBatchWorkers != 2 {
 		t.Fatalf("legacy config lost batch defaults: %+v", cfg.Gateway)
+	}
+}
+
+func TestLegacyServerAPIDetection(t *testing.T) {
+	cases := map[string]bool{
+		`{}`:                             false,
+		`{"server_api": {}}`:             false,
+		`{"server_api": {"apps": []}}`:   false,
+		`{"server_api": {"apps": null}}`: false,
+		`{"server_api": {"apps": [{"app_id": "paircast"}]}}`: true,
+		`{"server_api": {"max_token_ttl": "168h"}}`:          false,
+	}
+	for raw, want := range cases {
+		var g GatewayConfig
+		if err := json.Unmarshal([]byte(raw), &g); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		if got := g.HasLegacyApps(); got != want {
+			t.Errorf("%s: HasLegacyApps = %v, want %v", raw, got, want)
+		}
 	}
 }

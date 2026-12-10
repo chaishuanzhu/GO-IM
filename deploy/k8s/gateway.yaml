@@ -52,9 +52,6 @@ spec:
       containers:
         - name: gateway
           image: 870027381/go-im-gateway
-          # 接入方密钥（GOIM_APP_<APP_ID>_SECRET / _WEBHOOK_SECRET）；没有接入方时不需要创建这个 Secret
-          envFrom:
-            - secretRef: { name: goim-apps, optional: true }
           env:
             - { name: CONFIG_PATH, value: /etc/im/config.json }
             - { name: TZ, value: Asia/Shanghai }

@@ -2,10 +2,10 @@
 package configs
 
 import (
+	"bytes"
 	"encoding/json"
 	"log"
 	"os"
-	"strings"
 	"time"
 )
 
@@ -58,27 +58,27 @@ type Config struct {
 
 // GatewayConfig 保存网关服务器设置。
 type GatewayConfig struct {
-	HTTPAddr      string              `json:"http_addr"`      // 例如 ":8080"
-	TCPAddr       string              `json:"tcp_addr"`       // 例如 ":8081" —— gnet TCP 监听地址
-	Transport     string              `json:"transport"`      // "websocket"、"gnet" 或 "both"
-	Heartbeat     Duration            `json:"heartbeat"`      // 心跳间隔
-	HeartbeatFail int                 `json:"heartbeat_fail"` // 最大连续心跳失败次数
-	CheckOrigin   []string            `json:"check_origin"`   // 允许的 WebSocket 来源（空 = 允许全部）
-	Conn          GatewayConnConfig   `json:"conn"`           // 每连接参数
-	RateLimit     RateLimitConfig     `json:"rate_limit"`     // 限流
-	Redis         RedisConfig         `json:"redis"`          // Redis（Addr 为空 = 禁用）
-	GNet          GNetConfig          `json:"gnet"`           // gnet TCP 设置
-	MySQL         MySQLConfig         `json:"mysql"`          // MySQL（Enabled=false = 内存模式）
-	Auth          AuthConfig          `json:"auth"`           // 认证设置
-	Mail          MailConfig          `json:"mail"`           // 邮箱验证码 SMTP
-	Kafka         KafkaConfig         `json:"kafka"`          // Kafka（Enabled=false = 直接写 MySQL）
-	LogicGateway  LogicConfig         `json:"logic"`          // Gateway→Logic 的 gRPC 客户端（Addr）；与顶层 Config.Logic 不同
-	Grpc          GrpcConfig          `json:"grpc"`           // 网关自身的 gRPC 服务器（用于跨网关，未来扩展）
-	ObjectStorage ObjectStorageConfig `json:"object_storage"` // 用于文件/图片消息的 S3 兼容存储（RustFS）
-	ServerAPI     ServerAPIConfig     `json:"server_api"`     // 接入方后端调用的服务端 API（/server/v1/*）与 webhook
-	Push          PushConfig          `json:"push"`           // 离线消息 FCM / APNs（自有客户端）
-	Console       ConsoleConfig       `json:"console"`        // 多应用管理后台（/console/v1/* 与 /console/ SPA）
-	AppAuth       AppAuthConfig       `json:"app_auth"`       // 双通道准入校验（客户端 AppID+包名，服务端 AppID+APIKey）
+	HTTPAddr           string              `json:"http_addr"`            // 例如 ":8080"
+	TCPAddr            string              `json:"tcp_addr"`             // 例如 ":8081" —— gnet TCP 监听地址
+	Transport          string              `json:"transport"`            // "websocket"、"gnet" 或 "both"
+	Heartbeat          Duration            `json:"heartbeat"`            // 心跳间隔
+	HeartbeatFail      int                 `json:"heartbeat_fail"`       // 最大连续心跳失败次数
+	CheckOrigin        []string            `json:"check_origin"`         // 允许的 WebSocket 来源（空 = 允许全部）
+	Conn               GatewayConnConfig   `json:"conn"`                 // 每连接参数
+	RateLimit          RateLimitConfig     `json:"rate_limit"`           // 限流
+	Redis              RedisConfig         `json:"redis"`                // Redis（Addr 为空 = 禁用）
+	GNet               GNetConfig          `json:"gnet"`                 // gnet TCP 设置
+	MySQL              MySQLConfig         `json:"mysql"`                // MySQL（Enabled=false = 内存模式）
+	Auth               AuthConfig          `json:"auth"`                 // 认证设置
+	Mail               MailConfig          `json:"mail"`                 // 邮箱验证码 SMTP
+	Kafka              KafkaConfig         `json:"kafka"`                // Kafka（Enabled=false = 直接写 MySQL）
+	LogicGateway       LogicConfig         `json:"logic"`                // Gateway→Logic 的 gRPC 客户端（Addr）；与顶层 Config.Logic 不同
+	Grpc               GrpcConfig          `json:"grpc"`                 // 网关自身的 gRPC 服务器（用于跨网关，未来扩展）
+	ObjectStorage      ObjectStorageConfig `json:"object_storage"`       // 用于文件/图片消息的 S3 兼容存储（RustFS）
+	LegacyServerAPIRaw json.RawMessage     `json:"server_api,omitempty"` // 已删除的 server_api 节点，仅用于旧配置告警（见 HasLegacyApps）
+	Push               PushConfig          `json:"push"`                 // 离线消息 FCM / APNs（自有客户端）
+	Console            ConsoleConfig       `json:"console"`              // 多应用管理后台（/console/v1/* 与 /console/ SPA）
+	AppAuth            AppAuthConfig       `json:"app_auth"`             // 双通道准入校验（客户端 AppID+包名，服务端 AppID+APIKey）
 
 	// 运行参数（之前为硬编码常量）。
 	RecallWindowMs        int64    `json:"recall_window_ms"`        // 消息撤回时间窗口（毫秒），默认 120000
@@ -180,25 +180,23 @@ type ObjectStorageConfig struct {
 	LegacyMaxUpload    int64    `json:"legacy_max_upload"`    // 经网关中转的 POST /upload 上限（字节），默认 10 MB
 }
 
-// ServerAPIConfig 配置接入 IM 的业务后端。Apps 为空 = 不提供 /server/v1/*。
-type ServerAPIConfig struct {
-	Apps []ServerAppConfig `json:"apps"`
-	// MaxTokenTTL 限制 users/token 可申请的最长有效期，默认等于 jwt.expiration。
-	MaxTokenTTL Duration `json:"max_token_ttl"`
+// LegacyServerAPI 是已删除的 server_api 配置节点的残留。接入方现在全部在管理后台创建，节点不再读取；
+// 这里只用于启动时识别旧配置并告警。
+type LegacyServerAPI struct {
+	Apps json.RawMessage `json:"apps"`
 }
 
-// ServerAppConfig 是一个接入方。Secret 与 WebhookSecret 建议用环境变量
-// GOIM_APP_<APP_ID>_SECRET / GOIM_APP_<APP_ID>_WEBHOOK_SECRET 提供（APP_ID 大写，非字母数字换成 _）。
-type ServerAppConfig struct {
-	AppID         string `json:"app_id"`
-	Secret        string `json:"secret,omitempty"`
-	WebhookURL    string `json:"webhook_url"`
-	WebhookSecret string `json:"webhook_secret,omitempty"`
-	// WebhookEvents 为空 = 订阅全部事件。
-	WebhookEvents []string `json:"webhook_events"`
-	// BeforeSendURL 非空时，用户发消息前同步回调该地址，可拒绝消息；超时或出错放行。
-	BeforeSendURL     string   `json:"before_send_url"`
-	BeforeSendTimeout Duration `json:"before_send_timeout"` // 默认 "500ms"
+// HasLegacyApps 报告配置里残留的 server_api 节点是否登记过接入方（apps 非空）。
+func (g GatewayConfig) HasLegacyApps() bool {
+	if len(g.LegacyServerAPIRaw) == 0 {
+		return false
+	}
+	var legacy LegacyServerAPI
+	if json.Unmarshal(g.LegacyServerAPIRaw, &legacy) != nil {
+		return false
+	}
+	raw := bytes.TrimSpace(legacy.Apps)
+	return len(raw) > 0 && string(raw) != "[]" && string(raw) != "null"
 }
 
 // GrpcConfig 保存网关自身的 gRPC 服务器设置，用于跨网关转发。
@@ -419,7 +417,6 @@ func Load(path string) (*Config, error) {
 	if cs := os.Getenv("GOIM_CONSOLE_JWT_SECRET"); cs != "" {
 		cfg.Gateway.Console.JWTSecret = cs
 	}
-	applyServerAPIEnv(&cfg.Gateway.ServerAPI)
 	return cfg, nil
 }
 
@@ -437,27 +434,4 @@ type AppAuthConfig struct {
 	// Mode 控制客户端 AppID+包名校验行为："enforce"（默认，严格拒绝）、"warn"（仅记录审计日志）、"off"（关闭）。
 	Mode            string   `json:"mode"`
 	RefreshInterval Duration `json:"refresh_interval"` // 内存快照兜底刷新周期，默认 "15s"
-}
-
-// envID 把 ID 转成环境变量名片段：大写，非字母数字换成 _。
-func envID(id string) string {
-	return strings.ToUpper(strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
-			return r
-		}
-		return '_'
-	}, id))
-}
-
-// applyServerAPIEnv 用环境变量覆盖接入方密钥。
-func applyServerAPIEnv(c *ServerAPIConfig) {
-	for i := range c.Apps {
-		id := envID(c.Apps[i].AppID)
-		if v := os.Getenv("GOIM_APP_" + id + "_SECRET"); v != "" {
-			c.Apps[i].Secret = v
-		}
-		if v := os.Getenv("GOIM_APP_" + id + "_WEBHOOK_SECRET"); v != "" {
-			c.Apps[i].WebhookSecret = v
-		}
-	}
 }

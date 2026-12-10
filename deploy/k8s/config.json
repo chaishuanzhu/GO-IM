@@ -90,11 +90,6 @@
             "presign_download_ttl": "1h"
         },
 
-        "server_api": {
-            "_comment": "接入方(见 docs/16-integration-guide.md)。在 apps 里登记 app_id / webhook_url / webhook_events;密钥放进 Secret goim-apps(键名 GOIM_APP_<APP_ID>_SECRET / GOIM_APP_<APP_ID>_WEBHOOK_SECRET),gateway 通过 envFrom 读取。apps 为空即不启用。",
-            "apps": []
-        },
-
         "push": {
             "_comment": "自有客户端离线推送。密钥放 Secret goim-push：GOIM_FCM_CREDENTIALS（或 _FILE）、GOIM_APNS_P12（或 _FILE）、GOIM_APNS_P12_PASSWORD。测试环境可开；生产按需。",
             "enabled": true,

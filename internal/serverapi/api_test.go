@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/im/api/proto"
-	"github.com/im/configs"
+	"github.com/im/internal/appauth"
 	"github.com/im/internal/gateway"
 	"github.com/im/internal/moderation"
 	"github.com/im/internal/pkg/jwt"
@@ -159,6 +159,8 @@ func (f *fakeFiles) MarkAvatar(_ context.Context, id int64) error {
 
 type env struct {
 	api      *API
+	store    *appauth.MemoryStore
+	eng      *appauth.Engine
 	mod      *moderation.Service
 	files    *fakeFiles
 	hub      *gateway.Hub
@@ -181,8 +183,19 @@ func newEnv(t *testing.T) *env {
 	accounts := &fakeAccounts{users: users, jwt: jwt.New("k", time.Hour)}
 	e := &env{hub: hub, users: users, accounts: accounts, groups: groups, now: time.Unix(1_800_000_000, 0),
 		mod: moderation.NewService(moderation.NewMemoryStore()), files: &fakeFiles{}}
+	store := appauth.NewMemoryStore()
+	ctx := context.Background()
+	if err := store.CreateApp(ctx, &appauth.App{AppID: "paircast", Name: "Paircast", Status: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateAPIKey(ctx, &appauth.APIKey{KeyID: "key_test", AppID: "paircast", AuthMode: appauth.AuthModeHMAC,
+		SecretHash: appauth.HashSecret(testSecret), Secret: testSecret, Scopes: "*", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	eng := appauth.NewEngine(store, appauth.ModeEnforce, nil)
+	e.store, e.eng = store, eng
 	e.api = New(Deps{
-		Apps:        NewRegistry([]configs.ServerAppConfig{{AppID: "paircast", Secret: testSecret}}),
+		AppAuth:     eng,
 		Users:       users,
 		Groups:      groups,
 		Accounts:    accounts,
@@ -205,6 +218,21 @@ func (e *env) signed(path string, body any) *http.Request {
 	req.Header.Set(HeaderTimestamp, ts)
 	req.Header.Set(HeaderNonce, nonce)
 	req.Header.Set(HeaderSignature, Sign(testSecret, http.MethodPost, path, ts, nonce, raw))
+	return req
+}
+
+// signedWith 用指定的应用、Key 与密钥签名（模拟控制台创建的凭证）。
+func (e *env) signedWith(path string, body any, appID, keyID, secret string) *http.Request {
+	raw, _ := json.Marshal(body)
+	e.nonce++
+	ts := strconv.FormatInt(e.now.Unix(), 10)
+	nonce := "n" + strconv.Itoa(e.nonce)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+	req.Header.Set(HeaderAppID, appID)
+	req.Header.Set(appauth.HeaderKeyID, keyID)
+	req.Header.Set(HeaderTimestamp, ts)
+	req.Header.Set(HeaderNonce, nonce)
+	req.Header.Set(HeaderSignature, Sign(secret, http.MethodPost, path, ts, nonce, raw))
 	return req
 }
 
@@ -478,5 +506,62 @@ func TestReportsListAndResolve(t *testing.T) {
 	}
 	if code, _ := e.do(t, e.signed(Prefix+"reports/resolve", map[string]any{"id": first, "action": "nuke"})); code != http.StatusBadRequest {
 		t.Errorf("bad action: %d", code)
+	}
+}
+
+// TestConsoleCredentialLifecycle 验证凭证只来自控制台（appauth）：新增 Key 立即可用、停用 Key 后拒绝、
+// 停用应用后 403；不存在的应用 401。
+func TestConsoleCredentialLifecycle(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	path := Prefix + "users/import"
+	body := map[string]any{"external_id": "rot"}
+
+	// 新 Key 通过控制台创建后，reload 即可用（X-Key-Id 指定）
+	keyID, secret := appauth.GenerateAPIKeyPair()
+	if err := e.store.CreateAPIKey(ctx, &appauth.APIKey{KeyID: keyID, AppID: "paircast", AuthMode: appauth.AuthModeHMAC,
+		SecretHash: appauth.HashSecret(secret), Secret: secret, Scopes: "*", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.eng.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	req := e.signedWith(path, body, "paircast", keyID, secret)
+	if code, out := e.do(t, req); code != http.StatusOK {
+		t.Fatalf("new console key: %d %v", code, out)
+	}
+
+	// 停用这把 Key 后，同一签名被拒绝
+	if err := e.store.SetAPIKeyEnabled(ctx, "paircast", keyID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.eng.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := e.do(t, e.signedWith(path, body, "paircast", keyID, secret)); code != http.StatusUnauthorized {
+		t.Fatalf("disabled key: %d, want 401", code)
+	}
+
+	// 停用应用：原 Key 也被拒绝（403）
+	app, err := e.store.GetApp(ctx, "paircast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Status = 0
+	if err := e.store.UpdateApp(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.eng.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := e.do(t, e.signed(path, body)); code != http.StatusForbidden {
+		t.Fatalf("disabled app: %d, want 403", code)
+	}
+
+	// 从未在控制台创建过的应用：401
+	req = e.signed(path, body)
+	req.Header.Set(HeaderAppID, "ghost")
+	if code, _ := e.do(t, req); code != http.StatusUnauthorized {
+		t.Fatalf("unknown app: %d, want 401", code)
 	}
 }

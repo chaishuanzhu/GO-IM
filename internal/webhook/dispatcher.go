@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -27,27 +28,87 @@ func backoff(attempt int) time.Duration {
 	return min(d, maxBackoff)
 }
 
-// Dispatcher 为每个接入方运行一个投递协程。
+// reconcileInterval 是接入方配置对账周期：新建 / 修改 / 停用应用后，最迟这段时间内生效。
+const reconcileInterval = 5 * time.Second
+
+// Dispatcher 为每个接入方运行一个投递协程；接入方增删改时通过 Reconcile 增停协程。
 type Dispatcher struct {
-	targets []Target
-	queue   Queue
-	http    *http.Client
-	now     func() time.Time
-	poll    time.Duration
+	targets        TargetSource
+	queue          Queue
+	http           *http.Client
+	now            func() time.Time
+	poll           time.Duration
+	reconcileEvery time.Duration
+
+	mu      sync.Mutex
+	running map[string]runner
+}
+
+type runner struct {
+	target Target
+	cancel context.CancelFunc
 }
 
 // NewDispatcher 创建分发器。
-func NewDispatcher(targets []Target, queue Queue) *Dispatcher {
-	return &Dispatcher{targets: targets, queue: queue, http: &http.Client{Timeout: httpTimeout}, now: time.Now, poll: time.Second}
+func NewDispatcher(targets TargetSource, queue Queue) *Dispatcher {
+	return &Dispatcher{
+		targets: targets, queue: queue, http: &http.Client{Timeout: httpTimeout},
+		now: time.Now, poll: time.Second, reconcileEvery: reconcileInterval,
+		running: make(map[string]runner),
+	}
 }
 
-// Start 启动投递协程，直到 ctx 结束。
+// Start 立即对账一次，之后每 reconcileEvery 对账一次，直到 ctx 结束（结束时停止全部投递协程）。
 func (d *Dispatcher) Start(ctx context.Context) {
-	for _, t := range d.targets {
-		if t.URL == "" {
+	d.Reconcile(ctx)
+	go func() {
+		t := time.NewTicker(d.reconcileEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				d.stopAll()
+				return
+			case <-t.C:
+				d.Reconcile(ctx)
+			}
+		}
+	}()
+}
+
+// Reconcile 让投递协程与当前接入方配置一致：新增的启动，配置变化的重启，停用或删除的停止。
+// 队列中未投递的事件保留，重新启用后继续投递。
+func (d *Dispatcher) Reconcile(ctx context.Context) {
+	want := make(map[string]Target)
+	for _, t := range d.targets() {
+		if t.URL != "" {
+			want[t.AppID] = t
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, r := range d.running {
+		if t, ok := want[id]; !ok || !sameTarget(r.target, t) {
+			r.cancel()
+			delete(d.running, id)
+		}
+	}
+	for id, t := range want {
+		if _, ok := d.running[id]; ok {
 			continue
 		}
-		go d.run(ctx, t)
+		rctx, cancel := context.WithCancel(ctx)
+		d.running[id] = runner{target: t, cancel: cancel}
+		go d.run(rctx, t)
+	}
+}
+
+func (d *Dispatcher) stopAll() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, r := range d.running {
+		r.cancel()
+		delete(d.running, id)
 	}
 }
 

@@ -76,6 +76,107 @@ function StatusDot({ active }: { active: boolean }) {
   );
 }
 
+function WebhookSettings({
+  app,
+  onSaved,
+  onError,
+}: {
+  app: AppRecord;
+  onSaved: () => void;
+  onError: (msg: string) => void;
+}) {
+  const [url, setUrl] = useState(app.webhook_url || "");
+  const [events, setEvents] = useState(app.webhook_events || "");
+  const [beforeSend, setBeforeSend] = useState(app.before_send_url || "");
+  const [secret, setSecret] = useState("");
+  const [saving, setSaving] = useState(false);
+  const inputCls =
+    "w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-600";
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.updateApp(app.app_id, {
+        webhook_url: url.trim(),
+        webhook_events: events.trim(),
+        before_send_url: beforeSend.trim(),
+        ...(secret.trim() ? { webhook_secret: secret.trim() } : {}),
+      });
+      setSecret("");
+      onSaved();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "保存失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-zinc-800 bg-zinc-900/30 p-5 space-y-4">
+      <div>
+        <h2 className="text-sm font-medium">Webhook 与发送前回调</h2>
+        <p className="mt-1 text-[11px] text-zinc-500">
+          事件异步 POST 到 webhook_url，用 webhook_secret 签名；before_send_url 在用户发消息前同步调用，可拒绝消息。
+          配置任一地址时必须设置签名密钥。
+        </p>
+      </div>
+      <label className="block space-y-1.5">
+        <span className="text-xs text-zinc-300">webhook_url</span>
+        <input
+          className={inputCls}
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="https://your-backend.example/im/webhook"
+        />
+      </label>
+      <label className="block space-y-1.5">
+        <span className="text-xs text-zinc-300">订阅事件（逗号分隔，留空 = 全部）</span>
+        <input
+          className={inputCls}
+          value={events}
+          onChange={(e) => setEvents(e.target.value)}
+          placeholder="group.member_left,group.dismissed"
+        />
+      </label>
+      <label className="block space-y-1.5">
+        <span className="text-xs text-zinc-300">
+          webhook_secret
+          <span className="ml-2 text-[11px] text-zinc-500">
+            {app.webhook_secret_set ? "已设置（留空保持不变）" : "未设置"}
+          </span>
+        </span>
+        <input
+          type="password"
+          className={inputCls}
+          value={secret}
+          onChange={(e) => setSecret(e.target.value)}
+          placeholder={app.webhook_secret_set ? "输入新密钥以替换" : "输入签名密钥"}
+          autoComplete="new-password"
+        />
+      </label>
+      <label className="block space-y-1.5">
+        <span className="text-xs text-zinc-300">before_send_url（可选，同步回调，超时放行）</span>
+        <input
+          className={inputCls}
+          value={beforeSend}
+          onChange={(e) => setBeforeSend(e.target.value)}
+          placeholder="https://your-backend.example/im/before-send"
+        />
+      </label>
+      <div className="flex justify-end">
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void save()}
+          className="rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+        >
+          保存 Webhook 配置
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState<ConsoleUser | null>(null);
   const [usedApps, setUsedApps] = useState(0);
@@ -1172,6 +1273,16 @@ curl -X POST https://im.chaisz.com/server/v1/users/token \\
                     </select>
                   </div>
                 </div>
+
+                <WebhookSettings
+                  key={selectedApp.app_id}
+                  app={selectedApp}
+                  onSaved={() => {
+                    void loadBootstrap();
+                    notify("ok", "Webhook 配置已保存");
+                  }}
+                  onError={(msg) => notify("err", msg)}
+                />
               </div>
             )}
 

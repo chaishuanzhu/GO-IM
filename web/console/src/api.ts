@@ -21,6 +21,7 @@ export interface AppRecord {
   webhook_url: string;
   webhook_events?: string;
   before_send_url?: string;
+  webhook_secret_set?: boolean; // 密钥只写不读，仅告知是否已设置
   created_at: number;
   enabled_clients?: number;
   enabled_keys?: number;
@@ -156,7 +157,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  updateApp: (appId: string, payload: Partial<AppRecord>) =>
+  updateApp: (
+    appId: string,
+    payload: Partial<AppRecord> & { webhook_secret?: string }
+  ) =>
     req<{ app: AppRecord }>(`apps/${encodeURIComponent(appId)}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
