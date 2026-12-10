@@ -1,4 +1,5 @@
-# Publish fat sdk-core + sdk-uikit only (internal modules embedded) to GitHub Packages.
+# Publish :sdk:core + :sdk:uikit (Android / Desktop / iOS + KMP metadata) to GitHub Packages,
+# and build GoImSdkCore.xcframework.zip for native iOS (Swift / Xcode) consumers.
 name: publish-kmp-sdk
 
 on:
@@ -11,63 +12,15 @@ on:
         description: "Override goim.sdk.version (leave empty to use tag or gradle.properties)"
         required: false
         default: ""
-      ios_only:
-        description: "Only publish iOS + internal module metadata (useful to backfill an existing version)"
-        type: boolean
-        required: false
-        default: false
 
 permissions:
   contents: read
   packages: write
 
 jobs:
+  # 必须在 macOS 上统一发布根 metadata（KotlinMultiplatform）与各平台产物：
+  # Linux 上不会激活 iOS publication，会导致根 .module 里的 available-at 退化成短名 core-iosarm64。
   publish:
-    if: ${{ inputs.ios_only != true }}
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: kmp
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: false
-
-      - name: Publish fat sdk-core / sdk-uikit
-        env:
-          GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          PUBLISH_TASKS=(
-            :sdk:core:publishKotlinMultiplatformPublicationToGitHubPackagesRepository
-            :sdk:core:publishAndroidReleasePublicationToGitHubPackagesRepository
-            :sdk:core:publishDesktopPublicationToGitHubPackagesRepository
-            :sdk:uikit:publishKotlinMultiplatformPublicationToGitHubPackagesRepository
-            :sdk:uikit:publishAndroidReleasePublicationToGitHubPackagesRepository
-            :sdk:uikit:publishDesktopPublicationToGitHubPackagesRepository
-          )
-          VERSION="${{ inputs.version }}"
-          if [ -z "$VERSION" ] && [ "${{ github.ref_type }}" = "tag" ]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-          fi
-          if [ -n "$VERSION" ]; then
-            echo "Publishing KMP SDK version: $VERSION"
-            ./gradlew -Pgoim.sdk.version="$VERSION" "${PUBLISH_TASKS[@]}" \
-              --no-configuration-cache --stacktrace
-          else
-            ./gradlew "${PUBLISH_TASKS[@]}" --no-configuration-cache --stacktrace
-          fi
-
-  # 全量发布所有库模块的 iOS klib + 内部模块 metadata（供 KMP 项目接入），
-  # 同时打包 GoImSdkCore.xcframework.zip（供 iOS 原生 Swift/Xcode 接入）。
-  publish-ios:
     runs-on: macos-latest
     defaults:
       run:
@@ -84,7 +37,7 @@ jobs:
         with:
           cache-read-only: false
 
-      - name: Publish iOS artifacts & internal module metadata
+      - name: Publish sdk-core & sdk-uikit (all platforms)
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -93,15 +46,20 @@ jobs:
           if [ -z "$VERSION" ] && [ "${{ github.ref_type }}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           fi
-          # 只需发布 :sdk:core 与 :sdk:uikit 两个模块的 iOS 产物（所有内部模块已收拢）
           TASKS=(
+            :sdk:core:publishKotlinMultiplatformPublicationToGitHubPackagesRepository
+            :sdk:core:publishAndroidReleasePublicationToGitHubPackagesRepository
+            :sdk:core:publishDesktopPublicationToGitHubPackagesRepository
             :sdk:core:publishIosArm64PublicationToGitHubPackagesRepository
             :sdk:core:publishIosSimulatorArm64PublicationToGitHubPackagesRepository
+            :sdk:uikit:publishKotlinMultiplatformPublicationToGitHubPackagesRepository
+            :sdk:uikit:publishAndroidReleasePublicationToGitHubPackagesRepository
+            :sdk:uikit:publishDesktopPublicationToGitHubPackagesRepository
             :sdk:uikit:publishIosArm64PublicationToGitHubPackagesRepository
             :sdk:uikit:publishIosSimulatorArm64PublicationToGitHubPackagesRepository
           )
           if [ -n "$VERSION" ]; then
-            echo "Publishing KMP iOS SDK version: $VERSION"
+            echo "Publishing KMP SDK version: $VERSION"
             ./gradlew -Pgoim.sdk.version="$VERSION" "${TASKS[@]}" \
               --no-configuration-cache --stacktrace
           else
