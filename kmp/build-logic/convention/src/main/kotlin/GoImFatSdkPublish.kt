@@ -86,7 +86,7 @@ internal fun Project.configureFatSdkPublish() {
                     artifactId = when {
                         name.contains("kotlinMultiplatform", ignoreCase = true) -> baseArtifact
                         name.equals("androidRelease", ignoreCase = true) -> "$baseArtifact-android"
-                        else -> "$baseArtifact-$name"
+                        else -> "$baseArtifact-${name.lowercase()}"
                     }
                     when {
                         name.equals("androidRelease", ignoreCase = true) ->
