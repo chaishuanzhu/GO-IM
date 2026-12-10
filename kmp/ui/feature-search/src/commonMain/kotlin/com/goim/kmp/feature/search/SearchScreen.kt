@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -64,7 +63,6 @@ fun SearchScreen(viewModel: SearchViewModel, onOpenHit: (SearchHit, String) -> U
                 onSearch = viewModel::submit,
                 modifier = Modifier.padding(horizontal = GoImSpacing.s4, vertical = GoImSpacing.s2),
             )
-            if (state.searching) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = GoImSpacing.s4))
             if (state.isLocalFallback && state.searched) {
                 Text(
                     "服务端搜索不可用，仅显示本机记录",
