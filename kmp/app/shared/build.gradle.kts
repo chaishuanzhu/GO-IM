@@ -14,14 +14,8 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            api(projects.core.common)
+            api(projects.sdk.core)
             api(projects.sdk.uikit)
-            implementation(projects.core.domain)
-            implementation(projects.data.repository)
-            implementation(projects.platform)
-            implementation(projects.ui.designsystem)
-            implementation(projects.ui.featureAuth)
-            implementation(projects.ui.featureSettings)
             implementation(libs.androidx.navigation.compose)
             implementation(libs.androidx.lifecycle.viewmodel.compose)
             implementation(libs.androidx.lifecycle.runtime.compose)

@@ -4,9 +4,21 @@ import org.jetbrains.kotlin.konan.target.Family
 
 plugins {
     alias(libs.plugins.goim.kmp.library)
+    alias(libs.plugins.kotlinSerialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.room)
+    alias(libs.plugins.wire)
 }
 
-// iOS：把内部模块静态链接进一个 GoImSdkCore.xcframework（与 Android/Desktop 的 fat 包一致，只发一个入口）。
+wire {
+    sourcePath {
+        srcDir(rootProject.file("../api/proto"))
+        include("message.proto")
+    }
+    kotlin {}
+}
+
+// iOS 原生（Swift/Xcode）接入用的静态 XCFramework
 val sdkCoreXcframework = XCFramework("GoImSdkCore")
 
 kotlin {
@@ -16,10 +28,6 @@ kotlin {
                 baseName = "GoImSdkCore"
                 isStatic = true
                 sdkCoreXcframework.add(this)
-                // 对 Swift 暴露的 API 面；其余内部模块代码仍会被静态链接进 framework。
-                export(projects.core.model)
-                export(projects.core.domain)
-                export(projects.data.repository)
                 export(libs.kotlinx.coroutines.core)
             }
         }
@@ -27,30 +35,56 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            // Public API surface hosts compile against.
-            api(projects.core.model)
-            api(projects.core.domain)
-            api(projects.data.repository)
             api(libs.kotlinx.coroutines.core)
-
-            // Implementation details (fat AAR/JAR embeds project code; POM keeps third-party).
-            implementation(projects.data.network)
-            implementation(projects.data.storage)
+            api(libs.kermit)
+            api(libs.ktor.client.core)
+            api(libs.okio)
+            api(libs.room.runtime)
+            api(libs.wire.runtime)
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.ktor.client.websockets)
+            implementation(libs.ktor.client.content.negotiation)
+            implementation(libs.ktor.serialization.kotlinx.json)
+            implementation(libs.ktor.network)
+            implementation(libs.multiplatform.settings)
+            implementation(libs.sqlite.bundled)
+        }
+        androidMain.dependencies {
+            implementation(libs.ktor.client.okhttp)
+            implementation(libs.androidx.security.crypto)
+            implementation(libs.androidx.exifinterface)
+        }
+        getByName("desktopMain").dependencies {
+            implementation(libs.ktor.client.okhttp)
+        }
+        iosMain.dependencies {
+            implementation(libs.ktor.client.darwin)
         }
         commonTest.dependencies {
             implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.ktor.client.mock)
         }
         getByName("desktopTest").dependencies {
             implementation(libs.sqlite.bundled)
+            implementation(libs.ktor.client.mock)
             implementation(libs.okio.fakefilesystem)
         }
     }
 }
 
-// zip 形式的 XCFramework，发布为 Maven 工件 sdk-core-xcframework。
+room {
+    schemaDirectory("$projectDir/schemas")
+}
+
+dependencies {
+    listOf("kspAndroid", "kspDesktop", "kspIosArm64", "kspIosSimulatorArm64").forEach {
+        add(it, libs.room.compiler)
+    }
+}
+
 val zipSdkCoreXcframework by tasks.registering(Zip::class) {
-    dependsOn("assembleGoImSdkCoreXCFramework")
-    from(sdkCoreXcframework.outputDirectory)
+    dependsOn("assembleGoImSdkCoreReleaseXCFramework")
+    from(layout.buildDirectory.dir("XCFrameworks/release"))
     archiveBaseName.set("sdk-core-xcframework")
     destinationDirectory.set(layout.buildDirectory.dir("distributions"))
 }

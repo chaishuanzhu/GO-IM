@@ -7,10 +7,10 @@ import org.gradle.kotlin.dsl.withType
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 
 /**
- * 将 KMP 库模块发布到 Maven（本机 + 可选 GitHub Packages）。
+ * 将 `:sdk:core` 与 `:sdk:uikit` 两个 KMP SDK 模块发布到 Maven（本机 + 可选 GitHub Packages）。
  *
- * SDK 入口（`:sdk:core` / `:sdk:uikit`）额外打 fat Android/Desktop 包。
- * 中间库也发布 metadata + iOS（及 desktop 若有），**不发布 Android 变体**，避免与 fat AAR 内嵌 class 重复。
+ * 所有内部代码已收拢进 `:sdk:core` 与 `:sdk:uikit`，直接走标准 KMP `maven-publish`，
+ * Android / Desktop / iOS 均无需 fat 包合并。
  */
 class GoImPublishConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) = with(target) {
@@ -22,21 +22,13 @@ class GoImPublishConventionPlugin : Plugin<Project> {
         version = sdkVersion
 
         val baseArtifact = path.removePrefix(":").replace(':', '-')
-        val isSdkEntrypoint = path == ":sdk:core" || path == ":sdk:uikit"
 
         pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
             extensions.configure<KotlinMultiplatformExtension> {
-                // Only the fat SDK entrypoints publish Android AARs.
-                if (isSdkEntrypoint) {
-                    androidTarget {
-                        publishLibraryVariants("release")
-                    }
+                androidTarget {
+                    publishLibraryVariants("release")
                 }
             }
-        }
-
-        if (isSdkEntrypoint) {
-            configureFatSdkPublish()
         }
 
         afterEvaluate {
@@ -51,13 +43,7 @@ class GoImPublishConventionPlugin : Plugin<Project> {
                     }
                     pom {
                         name.set(baseArtifact)
-                        description.set(
-                            if (isSdkEntrypoint) {
-                                "GO-IM fat SDK artifact $baseArtifact (embeds internal modules)"
-                            } else {
-                                "GO-IM KMP module $baseArtifact"
-                            },
-                        )
+                        description.set("GO-IM KMP SDK artifact $baseArtifact")
                         url.set("https://github.com/chaishuanzhu/GO-IM")
                     }
                 }
@@ -85,7 +71,7 @@ class GoImPublishConventionPlugin : Plugin<Project> {
     }
 }
 
-/** 库模块都发布（跳过 app）；入口 SDK 另见 [configureFatSdkPublish]。 */
+/** 仅库模块发布（跳过 app）。 */
 internal fun Project.applyGoImPublishIfLibrary() {
     if (path.startsWith(":app")) return
     pluginManager.apply("goim.kmp.publish")

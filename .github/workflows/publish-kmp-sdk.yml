@@ -93,15 +93,12 @@ jobs:
           if [ -z "$VERSION" ] && [ "${{ github.ref_type }}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           fi
-          # 1. All library modules publish iosArm64 + iosSimulatorArm64
-          # 2. Internal modules (non-sdk entrypoints) also publish KotlinMultiplatform metadata
-          #    so iOS consumers can resolve transitive com.goim:* dependencies.
+          # 只需发布 :sdk:core 与 :sdk:uikit 两个模块的 iOS 产物（所有内部模块已收拢）
           TASKS=(
-            publishIosArm64PublicationToGitHubPackagesRepository
-            publishIosSimulatorArm64PublicationToGitHubPackagesRepository
-            publishKotlinMultiplatformPublicationToGitHubPackagesRepository
-            -x :sdk:core:publishKotlinMultiplatformPublicationToGitHubPackagesRepository
-            -x :sdk:uikit:publishKotlinMultiplatformPublicationToGitHubPackagesRepository
+            :sdk:core:publishIosArm64PublicationToGitHubPackagesRepository
+            :sdk:core:publishIosSimulatorArm64PublicationToGitHubPackagesRepository
+            :sdk:uikit:publishIosArm64PublicationToGitHubPackagesRepository
+            :sdk:uikit:publishIosSimulatorArm64PublicationToGitHubPackagesRepository
           )
           if [ -n "$VERSION" ]; then
             echo "Publishing KMP iOS SDK version: $VERSION"
