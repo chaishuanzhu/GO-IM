@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import com.goim.kmp.designsystem.EmptyState
 import com.goim.kmp.designsystem.SearchField
+import com.goim.kmp.designsystem.clearFocusOnTapOutside
 import com.goim.kmp.designsystem.GoImFormat
 import com.goim.kmp.designsystem.MonogramAvatar
 import com.goim.kmp.designsystem.UserAvatar
@@ -55,7 +56,7 @@ fun SearchScreen(viewModel: SearchViewModel, onOpenHit: (SearchHit, String) -> U
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text("搜索") }) }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).clearFocusOnTapOutside()) {
             SearchField(
                 value = state.query,
                 onValueChange = viewModel::onQueryChange,

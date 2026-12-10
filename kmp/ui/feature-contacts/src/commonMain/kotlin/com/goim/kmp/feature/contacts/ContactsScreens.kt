@@ -90,6 +90,7 @@ import androidx.compose.ui.semantics.semantics
 import com.goim.kmp.designsystem.GoImFormat
 import com.goim.kmp.designsystem.SearchEntry
 import com.goim.kmp.designsystem.SearchField
+import com.goim.kmp.designsystem.clearFocusOnTapOutside
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.widthIn
@@ -438,7 +439,7 @@ fun AddFriendScreen(
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding).clearFocusOnTapOutside()) {
             item {
                 SearchField(
                     value = state.query,
