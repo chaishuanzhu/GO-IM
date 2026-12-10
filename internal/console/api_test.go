@@ -109,14 +109,18 @@ func TestConsoleEndToEndRBACAndAppLifecycle(t *testing.T) {
 	rr = doJSON(t, api, http.MethodPost, Prefix+"auth/login", "", map[string]string{
 		"email": "devA@app.test", "password": "devApassword",
 	})
-	var devALogin struct{ Token string `json:"token"` }
+	var devALogin struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rr.Body.Bytes(), &devALogin)
 	devATok := devALogin.Token
 
 	rr = doJSON(t, api, http.MethodPost, Prefix+"auth/login", "", map[string]string{
 		"email": "devB@app.test", "password": "devBpassword",
 	})
-	var devBLogin struct{ Token string `json:"token"` }
+	var devBLogin struct {
+		Token string `json:"token"`
+	}
 	_ = json.Unmarshal(rr.Body.Bytes(), &devBLogin)
 	devBTok := devBLogin.Token
 

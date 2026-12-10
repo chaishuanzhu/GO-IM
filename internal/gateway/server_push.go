@@ -53,9 +53,9 @@ func (s *Server) readPushTokenBody(r *http.Request) pushTokenBody {
 	}
 	_ = r.ParseForm()
 	return pushTokenBody{
-		DeviceID: firstNonEmpty(r.FormValue("device_id"), r.URL.Query().Get("device_id")),
-		Provider: firstNonEmpty(r.FormValue("provider"), r.URL.Query().Get("provider")),
-		Platform: firstNonEmpty(r.FormValue("platform"), r.URL.Query().Get("platform")),
+		DeviceID:  firstNonEmpty(r.FormValue("device_id"), r.URL.Query().Get("device_id")),
+		Provider:  firstNonEmpty(r.FormValue("provider"), r.URL.Query().Get("provider")),
+		Platform:  firstNonEmpty(r.FormValue("platform"), r.URL.Query().Get("platform")),
 		PushToken: firstNonEmpty(r.FormValue("push_token"), r.URL.Query().Get("push_token")),
 	}
 }

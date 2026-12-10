@@ -182,7 +182,7 @@ func TestDispatcherSendsAndDropsBadToken(t *testing.T) {
 	good := &recordingSender{}
 	badDrop := &unregSender{tok: "bad"}
 	d := &Dispatcher{
-		Queue: q,
+		Queue:  q,
 		Tokens: tokens,
 		Senders: map[string]Sender{
 			ProviderFCM: multiSender{good: good, bad: badDrop},

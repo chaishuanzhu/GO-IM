@@ -36,7 +36,7 @@ type TokenStore interface {
 
 // MemoryTokenStore 进程内实现（无 Redis / MySQL 时）。
 type MemoryTokenStore struct {
-	mu   sync.RWMutex
+	mu    sync.RWMutex
 	byUID map[string]map[string]DeviceToken // uid → device_id → token
 }
 

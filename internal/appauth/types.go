@@ -51,7 +51,7 @@ type ConsoleUser struct {
 	Email              string `json:"email"`
 	Nickname           string `json:"nickname"`
 	PasswordHash       string `json:"-"`
-	Role               string `json:"role"` // "super_admin" | "developer"
+	Role               string `json:"role"`   // "super_admin" | "developer"
 	Status             int    `json:"status"` // 1=active, 0=disabled
 	MaxApps            int    `json:"max_apps"`
 	MustChangePassword bool   `json:"must_change_password"`

@@ -1,5 +1,6 @@
 package com.goim.kmp.platform
 
+import android.annotation.TargetApi
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -133,6 +134,7 @@ actual object ImageCodec {
         return false
     }
 
+    @TargetApi(28)
     private fun decodeWithImageDecoder(bytes: ByteArray, maxDimension: Int): Bitmap? = runCatching {
         withImageSource(bytes) { source ->
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -151,6 +153,7 @@ actual object ImageCodec {
         }
     }.getOrNull()
 
+    @TargetApi(28)
     private fun imageDecoderSize(bytes: ByteArray): Pair<Int, Int>? = runCatching {
         var size: Pair<Int, Int>? = null
         withImageSource(bytes) { source ->
@@ -167,6 +170,7 @@ actual object ImageCodec {
      * API 31+ 的 [ImageDecoder.createSource] 要求 **direct** ByteBuffer（[ByteBuffer.wrap] 是堆内存，会直接失败）。
      * 失败后压缩返回 null → 原样发 HEIC → 又慢又会触发 Coil/BitmapFactory 的 getSize 日志。
      */
+    @TargetApi(28)
     private inline fun <T> withImageSource(bytes: ByteArray, block: (ImageDecoder.Source) -> T): T {
         if (Build.VERSION.SDK_INT >= 31) {
             return imgSendTimed("imageSource.directBuffer", "bytes=${bytes.size}") {

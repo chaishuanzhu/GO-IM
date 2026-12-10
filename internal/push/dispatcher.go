@@ -9,10 +9,10 @@ import (
 
 // Dispatcher 消费推送队列并调用厂商 Sender。
 type Dispatcher struct {
-	Queue     Queue
-	Tokens    TokenStore
-	Senders   map[string]Sender
-	Debounce  *Debouncer
+	Queue      Queue
+	Tokens     TokenStore
+	Senders    map[string]Sender
+	Debounce   *Debouncer
 	RatePerMin int // 每 uid 每分钟上限，0 = 60
 }
 
@@ -93,4 +93,3 @@ func (d *Dispatcher) handle(ctx context.Context, qe queuedEvent) {
 		log.Printf("[push] sent uid=%s device=%s provider=%s msg=%d", e.UID, t.DeviceID, t.Provider, e.MsgID)
 	}
 }
-

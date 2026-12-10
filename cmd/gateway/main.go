@@ -51,9 +51,9 @@ type App struct {
 	metrics       *observability.Metrics  // Prometheus 指标记录器
 	serverAPI     *serverapi.API          // 未配置 server_api.apps 时为 nil
 	serverApps    *serverapi.Registry
-	appAuth       *appauth.Engine            // 多应用双通道准入校验引擎
-	consoleAPI    *console.API               // 多应用管理后台 API（/console/v1/*）
-	webhooks      *webhook.Publisher         // 没有接入方配置 webhook_url 时为 nil
+	appAuth       *appauth.Engine    // 多应用双通道准入校验引擎
+	consoleAPI    *console.API       // 多应用管理后台 API（/console/v1/*）
+	webhooks      *webhook.Publisher // 没有接入方配置 webhook_url 时为 nil
 	webhookDisp   *webhook.Dispatcher
 	grpcHandler   *gateway.GrpcGatewayServer // 多网关禁用时为 nil；用于挂接推送 Offline hook
 	pushCancel    context.CancelFunc         // 推送 Dispatcher 取消
