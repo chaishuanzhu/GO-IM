@@ -3,6 +3,7 @@ package serverapi
 import (
 	"context"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -81,7 +82,8 @@ func TestSDKAgainstAPI(t *testing.T) {
 	}
 	recv(t, bobConn)
 	got, err := c.GetGroup(ctx, room.ID)
-	if err != nil || got.Type != imserver.GroupTypeChatroom || len(got.Members) != 2 || got.Members[0] != alice.UID {
+	if err != nil || got.Type != imserver.GroupTypeChatroom || len(got.Members) != 2 ||
+		!slices.Contains(got.Members, alice.UID) || !slices.Contains(got.Members, users[0].UID) {
 		t.Fatalf("get chatroom: %+v %v", got, err)
 	}
 
