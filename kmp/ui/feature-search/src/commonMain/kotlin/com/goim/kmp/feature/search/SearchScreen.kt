@@ -76,6 +76,9 @@ fun SearchScreen(viewModel: SearchViewModel, onOpenHit: (SearchHit, String) -> U
             when {
                 state.error != null -> EmptyState(Icons.Filled.Warning, "搜索失败", state.error)
                 state.query.isBlank() -> EmptyState(Icons.Filled.Search, "搜索聊天记录", "输入关键词，按回车搜索")
+                // 结果尚未对应当前关键词（等待防抖或网络返回）：不显示"未找到"或空白列表
+                state.rows.isEmpty() && (state.searching || state.resultQuery != state.query.trim()) ->
+                    EmptyState(Icons.Filled.Search, "搜索中…")
                 state.searched && state.rows.isEmpty() -> EmptyState(Icons.Filled.Search, "未找到相关消息", "换个关键词试试")
                 else -> LazyColumn(Modifier.fillMaxSize()) {
                     items(state.rows, key = { "${it.hit.conversationId}-${it.hit.serverMsgId}-${it.hit.localMessageId}" }) { row ->
