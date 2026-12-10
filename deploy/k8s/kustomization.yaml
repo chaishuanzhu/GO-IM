@@ -35,6 +35,6 @@ secretGenerator:
 
 images:
   - name: 870027381/go-im-gateway
-    newTag: "2.2.0"
+    newTag: "2.2.3"
   - name: 870027381/go-im-logic
-    newTag: "2.2.0"
+    newTag: "2.2.3"
