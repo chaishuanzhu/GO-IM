@@ -1,8 +1,30 @@
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.apple.XCFramework
+import org.jetbrains.kotlin.konan.target.Family
+
 plugins {
     alias(libs.plugins.goim.kmp.library)
 }
 
+// iOS：把内部模块静态链接进一个 GoImSdkCore.xcframework（与 Android/Desktop 的 fat 包一致，只发一个入口）。
+val sdkCoreXcframework = XCFramework("GoImSdkCore")
+
 kotlin {
+    targets.withType<KotlinNativeTarget>().configureEach {
+        if (konanTarget.family == Family.IOS) {
+            binaries.framework {
+                baseName = "GoImSdkCore"
+                isStatic = true
+                sdkCoreXcframework.add(this)
+                // 对 Swift 暴露的 API 面；其余内部模块代码仍会被静态链接进 framework。
+                export(projects.core.model)
+                export(projects.core.domain)
+                export(projects.data.repository)
+                export(libs.kotlinx.coroutines.core)
+            }
+        }
+    }
+
     sourceSets {
         commonMain.dependencies {
             // Public API surface hosts compile against.
@@ -23,6 +45,14 @@ kotlin {
             implementation(libs.okio.fakefilesystem)
         }
     }
+}
+
+// zip 形式的 XCFramework，发布为 Maven 工件 sdk-core-xcframework。
+val zipSdkCoreXcframework by tasks.registering(Zip::class) {
+    dependsOn("assembleGoImSdkCoreXCFramework")
+    from(sdkCoreXcframework.outputDirectory)
+    archiveBaseName.set("sdk-core-xcframework")
+    destinationDirectory.set(layout.buildDirectory.dir("distributions"))
 }
 
 publishing {

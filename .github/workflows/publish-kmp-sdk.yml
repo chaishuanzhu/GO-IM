@@ -65,9 +65,9 @@ jobs:
             ./gradlew "${PUBLISH_TASKS[@]}" --no-configuration-cache --stacktrace
           fi
 
-  # 暂停：iOS 内部模块拆分发布会在 GitHub Packages 产生大量包，方案未定前只允许手动触发（需 ios_only=true）。
+  # 全量发布所有库模块的 iOS klib + 内部模块 metadata（供 KMP 项目接入），
+  # 同时打包 GoImSdkCore.xcframework.zip（供 iOS 原生 Swift/Xcode 接入）。
   publish-ios:
-    if: ${{ inputs.ios_only == true }}
     runs-on: macos-latest
     defaults:
       run:
@@ -110,3 +110,20 @@ jobs:
           else
             ./gradlew "${TASKS[@]}" --no-configuration-cache --stacktrace
           fi
+
+      - name: Build GoImSdkCore.xcframework.zip (for native iOS / Swift)
+        run: |
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          if [ -n "$VERSION" ]; then
+            ./gradlew -Pgoim.sdk.version="$VERSION" :sdk:core:zipSdkCoreXcframework --no-configuration-cache --stacktrace
+          else
+            ./gradlew :sdk:core:zipSdkCoreXcframework --no-configuration-cache --stacktrace
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GoImSdkCore-xcframework
+          path: kmp/sdk/core/build/distributions/sdk-core-xcframework*.zip

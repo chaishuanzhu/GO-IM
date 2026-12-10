@@ -39,28 +39,32 @@ class GoImPublishConventionPlugin : Plugin<Project> {
             configureFatSdkPublish()
         }
 
-        extensions.configure<PublishingExtension> {
-            publications.withType<MavenPublication>().configureEach {
-                groupId = "com.goim"
-                version = sdkVersion
-                artifactId = when {
-                    name.contains("kotlinMultiplatform", ignoreCase = true) -> baseArtifact
-                    name.equals("androidRelease", ignoreCase = true) -> "$baseArtifact-android"
-                    else -> "$baseArtifact-${name.lowercase()}"
-                }
-                pom {
-                    name.set(baseArtifact)
-                    description.set(
-                        if (isSdkEntrypoint) {
-                            "GO-IM fat SDK artifact $baseArtifact (embeds internal modules)"
-                        } else {
-                            "GO-IM KMP module $baseArtifact"
-                        },
-                    )
-                    url.set("https://github.com/chaishuanzhu/GO-IM")
+        afterEvaluate {
+            extensions.configure<PublishingExtension> {
+                publications.withType<MavenPublication>().configureEach {
+                    groupId = "com.goim"
+                    version = sdkVersion
+                    artifactId = when {
+                        name.contains("kotlinMultiplatform", ignoreCase = true) -> baseArtifact
+                        name.equals("androidRelease", ignoreCase = true) -> "$baseArtifact-android"
+                        else -> "$baseArtifact-${name.lowercase()}"
+                    }
+                    pom {
+                        name.set(baseArtifact)
+                        description.set(
+                            if (isSdkEntrypoint) {
+                                "GO-IM fat SDK artifact $baseArtifact (embeds internal modules)"
+                            } else {
+                                "GO-IM KMP module $baseArtifact"
+                            },
+                        )
+                        url.set("https://github.com/chaishuanzhu/GO-IM")
+                    }
                 }
             }
+        }
 
+        extensions.configure<PublishingExtension> {
             val token = System.getenv("GITHUB_TOKEN")
                 ?: System.getenv("GH_TOKEN")
                 ?: ""
