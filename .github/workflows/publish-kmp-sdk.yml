@@ -2,10 +2,13 @@
 name: publish-kmp-sdk
 
 on:
+  push:
+    tags:
+      - "v[1-9]*.[0-9]*.[0-9]*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Override goim.sdk.version (leave empty to use gradle.properties)"
+        description: "Override goim.sdk.version (leave empty to use tag or gradle.properties)"
         required: false
         default: ""
 
@@ -44,8 +47,13 @@ jobs:
             :sdk:uikit:publishAndroidReleasePublicationToGitHubPackagesRepository
             :sdk:uikit:publishDesktopPublicationToGitHubPackagesRepository
           )
-          if [ -n "${{ inputs.version }}" ]; then
-            ./gradlew -Pgoim.sdk.version="${{ inputs.version }}" "${PUBLISH_TASKS[@]}" \
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          if [ -n "$VERSION" ]; then
+            echo "Publishing KMP SDK version: $VERSION"
+            ./gradlew -Pgoim.sdk.version="$VERSION" "${PUBLISH_TASKS[@]}" \
               --no-configuration-cache --stacktrace
           else
             ./gradlew "${PUBLISH_TASKS[@]}" --no-configuration-cache --stacktrace
