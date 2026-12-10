@@ -310,9 +310,14 @@ func NewApp(cfg *configs.Config) (*App, error) {
 	})
 
 	// --- 接入方 webhook 与发送前回调（配置来自控制台应用，每次读取最新值） ---
+	var webhookUsers repo.UserStore
+	if mysqlStore != nil {
+		webhookUsers = mysqlStore
+	}
+	resolveWebhookApp := webhook.NewUserAppResolver(webhookUsers)
 	webhooks, webhookDispatcher := setupWebhooks(cfg, rdb, appAuthEng)
-	groupStore = webhook.WrapGroupStore(groupStore, webhooks)
-	router.SetMessageEvents(webhook.MessageEvents{P: webhooks})
+	groupStore = webhook.WrapGroupStore(groupStore, webhooks, resolveWebhookApp)
+	router.SetMessageEvents(webhook.MessageEvents{P: webhooks, ResolveApp: resolveWebhookApp})
 	router.SetBeforeSend(setupBeforeSend(appAuthEng))
 	router.SetGroupStore(groupStore)
 
@@ -383,7 +388,7 @@ func NewApp(cfg *configs.Config) (*App, error) {
 		log.Printf("[main] moderation: in-memory store (no MySQL), blocks and reports are lost on restart")
 	}
 	modSvc := moderation.NewService(modStore)
-	modSvc.OnReport(webhook.ReportHook(webhooks))
+	modSvc.OnReport(webhook.ReportHook(webhooks, resolveWebhookApp))
 	server.SetModeration(modSvc)
 	router.SetBlockChecker(modSvc)
 	if grpcForwarder != nil {
@@ -441,7 +446,7 @@ func NewApp(cfg *configs.Config) (*App, error) {
 	// --- 接入方服务端 API(/server/v1/*)，凭证来自控制台 ---
 	serverAPI := setupServerAPI(cfg, mysqlStore, rdb, groupStore, server, router, modSvc, appAuthEng)
 
-	webhookPresence := webhook.PresenceHook(webhooks, hub)
+	webhookPresence := webhook.PresenceHook(webhooks, hub, resolveWebhookApp)
 	hub.SetPresenceHook(webhookPresence)
 
 	// 在线状态:有 Redis 时每个网关维护一张位图(im:online:{node}),查询时合并所有网关。

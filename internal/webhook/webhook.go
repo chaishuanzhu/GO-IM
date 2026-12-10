@@ -125,14 +125,15 @@ func newEventID() string {
 	return hex.EncodeToString(b)
 }
 
-// Publish 向订阅了该类型的接入方发布事件。
-func (p *Publisher) Publish(typ string, data any) {
-	if p == nil {
+// Publish 向归属应用 appID 且订阅了该类型的接入方发布事件。
+// appID 为空时丢弃事件，避免跨应用广播。
+func (p *Publisher) Publish(appID, typ string, data any) {
+	if p == nil || appID == "" {
 		return
 	}
 	var matched []Target
 	for _, t := range p.targets() {
-		if t.URL != "" && t.wants(typ) {
+		if t.AppID == appID && t.URL != "" && t.wants(typ) {
 			matched = append(matched, t)
 		}
 	}

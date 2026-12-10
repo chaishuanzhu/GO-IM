@@ -83,7 +83,13 @@ func TestPublishAndDeliverSigned(t *testing.T) {
 	p.Start(ctx)
 	d.Start(ctx)
 
-	MessageEvents{P: p}.MessageSent(ctx, &proto.Message{MsgId: 7, From: "u1", To: "u2", ChatType: 1, Content: "hi"})
+	resolve := func(_ context.Context, uid string) string {
+		if uid == "u1" {
+			return "a"
+		}
+		return ""
+	}
+	MessageEvents{P: p, ResolveApp: resolve}.MessageSent(ctx, &proto.Message{MsgId: 7, From: "u1", To: "u2", ChatType: 1, Content: "hi"})
 	evs := rcv.wait(t, 1)
 	time.Sleep(50 * time.Millisecond)
 	if len(rcv.wait(t, 1)) != 1 {
@@ -93,6 +99,32 @@ func TestPublishAndDeliverSigned(t *testing.T) {
 	json.Unmarshal(evs[0].Data, &data)
 	if evs[0].Type != EventMessageSent || evs[0].AppID != "a" || data.MsgID != 7 || data.Content != "hi" {
 		t.Fatalf("event = %+v data = %+v", evs[0], data)
+	}
+}
+
+func TestPublishIsolatesByApp(t *testing.T) {
+	q := NewMemoryQueue()
+	targets := []Target{
+		{AppID: "app_a", URL: "http://a.example", Secret: "sa"},
+		{AppID: "app_b", URL: "http://b.example", Secret: "sb"},
+	}
+	p := NewPublisher(func() []Target { return targets }, q)
+
+	p.Publish("app_a", EventMessageSent, map[string]string{"k": "v1"})
+	p.Publish("app_b", EventGroupMemberLeft, map[string]string{"k": "v2"})
+	p.Publish("", EventMessageSent, map[string]string{"k": "dropped"})
+	p.Publish("app_unknown", EventMessageSent, map[string]string{"k": "dropped2"})
+
+	if len(p.ch) != 2 {
+		t.Fatalf("queued = %d, want 2", len(p.ch))
+	}
+	first := <-p.ch
+	second := <-p.ch
+	if first.app != "app_a" || first.d.Type != EventMessageSent {
+		t.Fatalf("first = %+v", first)
+	}
+	if second.app != "app_b" || second.d.Type != EventGroupMemberLeft {
+		t.Fatalf("second = %+v", second)
 	}
 }
 
@@ -184,7 +216,7 @@ func TestGroupStoreEvents(t *testing.T) {
 	snow, _ := snowflake.New(1)
 	q := NewMemoryQueue()
 	p := NewPublisher(func() []Target { return []Target{{AppID: "a", URL: "x", Secret: "s"}} }, q)
-	gs := WrapGroupStore(gateway.NewInMemoryGroupStore(snow), p)
+	gs := WrapGroupStore(gateway.NewInMemoryGroupStore(snow), p, func(_ context.Context, _ string) string { return "a" })
 	ctx := context.Background()
 
 	g, _ := gs.Create(ctx, "g", "alice", []string{"bob"})
