@@ -64,20 +64,89 @@ if [ -n "${IOS_DIST_P12:-}" ]; then
 else
     [ -f "$IOS_KEYCHAIN" ] || { echo "未设 IOS_DIST_P12，且找不到 IOS_KEYCHAIN=$IOS_KEYCHAIN" >&2; exit 1; }
     echo "==> 使用本机钥匙串：$IOS_KEYCHAIN"
-    security unlock-keychain "$IOS_KEYCHAIN" 2>/dev/null || true
+    # 自动解锁：优先用 IOS_KEYCHAIN_PASSWORD 显式解锁（失败即报错）；
+    # 未设密码时沿用钥匙串已有的解锁状态（不要覆盖本机钥匙串的 no-timeout 设置）。
+    if [ -n "${IOS_KEYCHAIN_PASSWORD:-}" ]; then
+        security unlock-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$IOS_KEYCHAIN" \
+            || { echo "解锁钥匙串失败：$IOS_KEYCHAIN（检查 IOS_KEYCHAIN_PASSWORD）" >&2; exit 1; }
+    else
+        security unlock-keychain "$IOS_KEYCHAIN" 2>/dev/null || true
+    fi
     # shellcheck disable=SC2086
     security list-keychains -d user -s "$IOS_KEYCHAIN" $ORIG_KEYCHAINS
     SIGN_KC="$IOS_KEYCHAIN"
 fi
 
-IDENTITY=$(security find-identity -v -p codesigning "$SIGN_KC" \
-    | sed -n 's/.*"\(Apple Distribution: .*\)"$/\1/p' | head -1)
-[ -n "$IDENTITY" ] || { echo "钥匙串里没有 Apple Distribution 证书：$SIGN_KC" >&2; exit 1; }
-echo "签名身份：$IDENTITY"
+IDENTITY_LINE=$(security find-identity -v -p codesigning "$SIGN_KC" \
+    | grep '"Apple Distribution: ' | head -1 || true)
+IDENTITY_SHA1=$(printf '%s\n' "$IDENTITY_LINE" | awk '{print $2}')
+IDENTITY=$(printf '%s\n' "$IDENTITY_LINE" | sed -n 's/.*"\(Apple Distribution: .*\)"$/\1/p')
+if [ -z "$IDENTITY" ]; then
+    # 区分「没有证书」与「证书已过期」（过期证书不会出现在 -v 列表里）
+    EXPIRED=$(security find-identity -p codesigning "$SIGN_KC" 2>/dev/null \
+        | grep 'Apple Distribution: ' | grep -c 'CSSMERR_TP_CERT_EXPIRED' || true)
+    if [ "$EXPIRED" -gt 0 ]; then
+        echo "Apple Distribution 证书已过期（$SIGN_KC），需在开发者后台或通过 asc certificates create 续签并更新钥匙串 / IOS_DIST_P12" >&2
+    else
+        echo "钥匙串里没有可用的 Apple Distribution 证书：$SIGN_KC" >&2
+    fi
+    exit 1
+fi
+echo "签名身份：$IDENTITY ($IDENTITY_SHA1)"
 
 echo "==> 下载 / 安装 App Store 描述文件"
+PROFILE_PATH="$WORK/appstore.mobileprovision"
+profile_matches_cert() {
+    python3 - "$1" "$2" <<'PY'
+import hashlib, plistlib, subprocess, sys
+raw = subprocess.check_output(['security', 'cms', '-D', '-i', sys.argv[1]])
+pl = plistlib.loads(raw)
+want = sys.argv[2].upper()
+certs = [hashlib.sha1(c).hexdigest().upper() for c in pl.get('DeveloperCertificates', [])]
+sys.exit(0 if want in certs else 1)
+PY
+}
+
 if [ -z "$PROFILE_ID" ]; then
     PROFILE_ID=$(asc profiles list --paginate --output json | python3 -c "
+import datetime, json, sys
+name = sys.argv[1]
+now = datetime.datetime.now(datetime.timezone.utc)
+items = json.load(sys.stdin)
+if isinstance(items, dict):
+    items = items.get('data', [])
+for x in items:
+    a = x.get('attributes', {})
+    if a.get('name') != name or a.get('profileType') != 'IOS_APP_STORE' or a.get('profileState') != 'ACTIVE':
+        continue
+    exp = a.get('expirationDate', '')
+    if exp:
+        try:
+            dt = datetime.datetime.fromisoformat(exp.replace('Z', '+00:00'))
+            if dt <= now:
+                continue
+        except ValueError:
+            pass
+    print(x['id'])
+    break
+" "$PROFILE_NAME")
+fi
+
+NEED_RECREATE=false
+if [ -n "$PROFILE_ID" ]; then
+    asc profiles download --id "$PROFILE_ID" --output "$PROFILE_PATH" >/dev/null
+    if ! profile_matches_cert "$PROFILE_PATH" "$IDENTITY_SHA1"; then
+        echo "描述文件 $PROFILE_NAME ($PROFILE_ID) 未包含当前证书 $IDENTITY_SHA1，将自动重建"
+        NEED_RECREATE=true
+    fi
+else
+    echo "未找到有效描述文件：$PROFILE_NAME，将自动重建"
+    NEED_RECREATE=true
+fi
+
+if [ "$NEED_RECREATE" = "true" ]; then
+    # 清理同名的过期/失效 App Store 描述文件
+    STALE_IDS=$(asc profiles list --paginate --output json | python3 -c "
 import json, sys
 name = sys.argv[1]
 items = json.load(sys.stdin)
@@ -85,15 +154,57 @@ if isinstance(items, dict):
     items = items.get('data', [])
 for x in items:
     a = x.get('attributes', {})
-    if (a.get('name') == name and a.get('profileType') == 'IOS_APP_STORE'
-            and a.get('profileState') == 'ACTIVE'):
+    if a.get('name') == name and a.get('profileType') == 'IOS_APP_STORE':
+        print(x['id'])
+" "$PROFILE_NAME")
+    for sid in $STALE_IDS; do
+        asc profiles delete --id "$sid" --confirm >/dev/null || true
+    done
+
+    BUNDLE_RES_ID=$(asc bundle-ids list --paginate --output json | python3 -c "
+import json, sys
+bid = sys.argv[1]
+items = json.load(sys.stdin)
+if isinstance(items, dict):
+    items = items.get('data', [])
+for x in items:
+    if x.get('attributes', {}).get('identifier') == bid:
         print(x['id'])
         break
-" "$PROFILE_NAME")
+" "$BUNDLE_ID")
+    [ -n "$BUNDLE_RES_ID" ] || { echo "ASC 中找不到 Bundle ID：$BUNDLE_ID" >&2; exit 1; }
+
+    CERT_RES_ID=$(asc certificates list --paginate --output json | python3 -c "
+import base64, hashlib, json, sys
+want = sys.argv[1].upper()
+items = json.load(sys.stdin)
+if isinstance(items, dict):
+    items = items.get('data', [])
+for x in items:
+    c = x.get('attributes', {}).get('certificateContent', '')
+    if not c:
+        continue
+    if hashlib.sha1(base64.b64decode(c)).hexdigest().upper() == want:
+        print(x['id'])
+        break
+" "$IDENTITY_SHA1")
+    [ -n "$CERT_RES_ID" ] || { echo "ASC 中找不到与本地证书 $IDENTITY_SHA1 匹配的证书记录" >&2; exit 1; }
+
+    PROFILE_ID=$(asc profiles create \
+        --name "$PROFILE_NAME" \
+        --profile-type IOS_APP_STORE \
+        --bundle "$BUNDLE_RES_ID" \
+        --certificate "$CERT_RES_ID" \
+        --output json | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+print(d.get('data', d)['id'])
+")
+    [ -n "$PROFILE_ID" ] || { echo "自动重建描述文件失败：$PROFILE_NAME" >&2; exit 1; }
+    rm -f "$PROFILE_PATH"
+    asc profiles download --id "$PROFILE_ID" --output "$PROFILE_PATH" >/dev/null
 fi
-[ -n "$PROFILE_ID" ] || { echo "找不到描述文件：$PROFILE_NAME" >&2; exit 1; }
-PROFILE_PATH="$WORK/appstore.mobileprovision"
-asc profiles download --id "$PROFILE_ID" --output "$PROFILE_PATH" >/dev/null
+
 PROFILE_UUID=$(python3 -c "
 import plistlib, subprocess, sys
 raw = subprocess.check_output(['security', 'cms', '-D', '-i', sys.argv[1]])
